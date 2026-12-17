@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10213a" />
+    <title>SpareLink AI | Interactive data guide</title>
+    <script type="module" src="/guide.ts"></script>
+  </head>
+  <body>
+    <main class="guide-shell">
+      <header class="guide-hero">
+        <a class="brand" href="/">SPARE<span>LINK</span> AI</a>
+        <div class="hero-copy">
+          <p class="eyebrow">Interactive project guide</p>
+          <h1>See the local spare-part network in its actual JSON data.</h1>
+          <p>
+            Browse the live demo workspace, filter suppliers and stock, then select any row to inspect the exact JSON record behind it.
+          </p>
+          <div class="hero-actions">
+            <a class="button primary" href="/">Open SpareLink app</a>
+            <button id="reload" class="button">Reload data</button>
+            <label class="button file-button">
+              Load JSON
+              <input id="json-file" type="file" accept="application/json" />
+            </label>
+          </div>
+        </div>
+        <div class="source-card">
+          <span>Data source</span>
+          <strong id="source">Loading…</strong>
+          <small id="updated">Checking local workspace</small>
+        </div>
+      </header>
+
+      <section class="workflow" aria-label="SpareLink workflow">
+        <div><b>1</b><span>Find a part</span></div>
+        <i>→</i>
+        <div><b>2</b><span>Compare local stock</span></div>
+        <i>→</i>
+        <div><b>3</b><span>Reserve and fulfil</span></div>
+      </section>
+
+      <section class="stats" aria-label="Dataset summary">
+        <article><small>Businesses</small><strong id="business-count">—</strong><span>Factories, dealers, repair shops</span></article>
+        <article><small>Inventory records</small><strong id="inventory-count">—</strong><span>Searchable spare-part stock</span></article>
+        <article><small>Public units</small><strong id="public-units">—</strong><span>Available to other businesses</span></article>
+        <article><small>Active SOS</small><strong id="sos-count">—</strong><span>Open emergency procurement requests</span></article>
+      </section>
+
+      <section class="explorer">
+        <div class="explorer-top">
+          <div>
+            <p class="eyebrow">Explore the dataset</p>
+            <h2>Filter, inspect, and reuse the data</h2>
+          </div>
+          <button id="download" class="text-button">Download visible JSON</button>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Dataset view">
+          <button class="tab active" data-view="inventory" role="tab">Inventory</button>
+          <button class="tab" data-view="businesses" role="tab">Businesses</button>
+          <button class="tab" data-view="requests" role="tab">SOS requests</button>
+        </div>
+        <div class="filters">
+          <label>
+            Search
+            <input id="query" type="search" placeholder="Model, part, supplier, or area" />
+          </label>
+          <label id="supplier-filter">
+            Supplier
+            <select id="supplier"><option value="all">All verified suppliers</option></select>
+          </label>
+          <label id="visibility-filter">
+            Availability
+            <select id="visibility">
+              <option value="all">All stock</option>
+              <option value="public">Public and available</option>
+              <option value="low">At or below minimum</option>
+            </select>
+          </label>
+        </div>
+        <p id="result-summary" class="result-summary">Loading records…</p>
+        <div class="data-grid">
+          <div class="table-wrap">
+            <table>
+              <thead id="table-head"></thead>
+              <tbody id="table-body"></tbody>
+            </table>
+            <p id="empty" class="empty" hidden>No records match these filters.</p>
+          </div>
+          <aside class="inspector" aria-live="polite">
+            <div class="inspector-heading">
+              <div>
+                <p class="eyebrow">JSON inspector</p>
+                <h3 id="record-title">Select a row</h3>
+              </div>
+              <span id="record-kind" class="badge">JSON</span>
+            </div>
+            <p id="record-help">The exact selected record is displayed here. No values are generated or changed.</p>
+            <pre id="record-json">{}</pre>
+          </aside>
+        </div>
+      </section>
+
+      <section class="guide-notes">
+        <div>
+          <p class="eyebrow">What this proves</p>
+          <h2>Data-backed procurement, not a static mockup.</h2>
+        </div>
+        <ul>
+          <li>Every listed supplier, price, stock value, and SOS request comes from the loaded JSON workspace.</li>
+          <li>Use the main app for reservations, OCR scanning, price comparison, and order workflow actions.</li>
+          <li>Use this explorer to validate the synthetic demo dataset or safely inspect a JSON export.</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
