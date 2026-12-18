@@ -19,7 +19,7 @@ SpareLink connects factories, dealers, and repair shops. It makes local stock, d
 
 ## Try it in three minutes
 
-1. Run the local API and app, then sign in with `manager@sparelink.local` and `ChangeMe!123`.
+1. Open the app and select **Factory** or **Supplier** under **Hackathon judges**. Both demo accounts use a temporary browser copy of the sample data. **Exit demo** or refresh to reset. OCR, document uploads and live road estimates require the API and a company account.
 2. Search `6205-2RS`, choose a supplier, or raise an **Emergency SOS** request.
 3. Open **Supplier map** for the visual stock map, **Procurement assistant** for data-backed tables, or **Inventory → Scan register** to import a paper register.
 
@@ -71,7 +71,7 @@ $env:VITE_WORKSPACE_API = "http://127.0.0.1:8000"
 npm run dev
 ```
 
-The first SQLite startup creates `manager@sparelink.local`, `supplier@sparelink.local`, and `admin@sparelink.local`. Their initial password is `ChangeMe!123`. Set `SPARELINK_SETUP_PASSWORD` before the first API start to choose a different setup password. The local testing accounts panel appears only with the Vite development server and SQLite.
+The first SQLite startup creates `manager@sparelink.local`, `supplier@sparelink.local`, and `admin@sparelink.local`. Their initial password is `ChangeMe!123`. Set `SPARELINK_SETUP_PASSWORD` before the first API start to choose a different setup password. The judge accounts are separate from these SQLite accounts.
 
 ## Use Supabase PostgreSQL
 

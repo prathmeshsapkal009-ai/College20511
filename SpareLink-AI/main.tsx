@@ -377,7 +377,7 @@ function App({ initial, account, onSignOut }: { initial: any; account: Account; 
       const result = await confirmStock(selected.map((item) => item.id));
       const snapshot = await loadWorkspace();
       set(snapshot.state);
-      note(result.count + " stock records confirmed and shared live");
+      note(result.count + (account.demo ? " stock records confirmed in this demo" : " stock records confirmed and shared live"));
     } catch (error) {
       note(error.message || "Unable to confirm stock");
     }
@@ -2561,7 +2561,9 @@ function App({ initial, account, onSignOut }: { initial: any; account: Account; 
             {user.area}, Nagpur
           </div>
           <div className="grow" />
-          <span className="workspace-status">Workspace</span>
+          {account.demo
+            ? <button onClick={onSignOut} title="Reset the sample workspace and return to sign-in">Exit demo</button>
+            : <span className="workspace-status">Workspace</span>}
           {select(lang, L, ["English", "हिन्दी", "मराठी"])}
           <button title="Theme" onClick={() => D(!dark)}>
             {dark ? <Sun /> : <Moon />}

@@ -1,22 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Building2, KeyRound, LoaderCircle, ShieldAlert, UserPlus } from "lucide-react";
-import { createAccount, isLocalWorkspace, signIn, type Session } from "../sync";
+import { createAccount, judgeAccounts, signIn, type Session } from "../sync";
 
 export default function AuthGate({ onAuthenticated }: { onAuthenticated: (session: Session) => void }) {
   const [mode, setMode] = useState<"signin" | "register">("signin");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [showTestAccounts, setShowTestAccounts] = useState(false);
-
-  useEffect(() => {
-    if (import.meta.env.DEV) {
-      isLocalWorkspace().then(setShowTestAccounts).catch(() => setShowTestAccounts(false));
-    }
-  }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
+    await authenticate(values);
+  }
+
+  async function authenticate(values: Record<string, string>) {
     setBusy(true);
     setError("");
     try {
@@ -70,27 +67,30 @@ export default function AuthGate({ onAuthenticated }: { onAuthenticated: (sessio
             {busy ? "Please wait" : mode === "signin" ? "Sign in" : "Create account"}
           </button>
         </form>
-        {import.meta.env.DEV && showTestAccounts && mode === "signin" && (
-          <div className="test-accounts" role="note" aria-labelledby="test-accounts-heading">
-            <div className="test-accounts-heading">
-              <ShieldAlert aria-hidden="true" />
-              <strong id="test-accounts-heading">Testing purposes only</strong>
-            </div>
-            <p>Default local accounts and their initial passwords:</p>
-            <ul>
-              <li><span>Factory</span><code>manager@sparelink.local</code><code>ChangeMe!123</code></li>
-              <li><span>Supplier</span><code>supplier@sparelink.local</code><code>ChangeMe!123</code></li>
-              <li><span>Admin</span><code>admin@sparelink.local</code><code>ChangeMe!123</code></li>
-            </ul>
-            <small>These passwords apply only to the initial setup. If a password was changed or a custom setup password was used, use that password instead. Do not use these accounts for real business data.</small>
-          </div>
-        )}
       </section>
+      {mode === "signin" ? (
+        <section className="judge-panel" aria-labelledby="judge-title">
+          <div className="judge-label"><ShieldAlert aria-hidden="true" /> Hackathon judges</div>
+          <h2 id="judge-title">Try a demo account</h2>
+          <p>Choose a role to sign in instantly, or enter the details in the form.</p>
+          {judgeAccounts.map(({ role, email, password }) => (
+            <button key={email} className="judge-card" disabled={busy}
+              aria-label={"Try " + role + " demo"}
+              onClick={() => authenticate({ email, password })}>
+              <strong>{role}<span>Sign in →</span></strong>
+              <span>Email <code>{email}</code></span>
+              <span>Password <code>{password}</code></span>
+            </button>
+          ))}
+          <p role="note"><strong>For testing only.</strong> Use sample data only. Changes reset when you exit or refresh. Scanning and document uploads require a company account.</p>
+        </section>
+      ) : (
       <section className="auth-benefits" aria-label="Workspace benefits">
         <Building2 />
         <h2>Company-controlled stock</h2>
         <p>Only your company can confirm its inventory. Every confirmation has a timestamp for buyers to review.</p>
       </section>
+      )}
     </main>
   );
 }

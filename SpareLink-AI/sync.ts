@@ -10,13 +10,16 @@ export type Account = {
   businessIndex: number;
   role: string;
   active: boolean;
+  demo?: boolean;
 };
 export type Session = { token: string; account: Account };
 
-export async function isLocalWorkspace() {
-  const response = await fetch(apiUrl + "/health");
-  return response.ok && (await response.json()).database === "sqlite";
-}
+// Public walkthroughs only. These identities never receive an API token.
+export const judgeAccounts = [
+  { role: "Factory", businessIndex: 0, email: "factory@judge.test", password: "Factory2026!" },
+  { role: "Supplier", businessIndex: 1, email: "supplier@judge.test", password: "Supply2026!" },
+];
+let demo: { account: Account; state: any } | null = null;
 
 export function activeSession(): Session | null {
   try {
@@ -33,6 +36,7 @@ function saveSession(session: Session) {
 }
 
 function headers(extra: Record<string, string> = {}) {
+  if (demo) throw Error("This feature needs a company sign-in and is unavailable in the demo.");
   const session = activeSession();
   return {
     ...extra,
@@ -51,6 +55,15 @@ async function json(path: string, options: RequestInit = {}) {
 }
 
 export async function signIn(email: string, password: string): Promise<Session> {
+  const judge = judgeAccounts.find(entry => entry.email === email.trim().toLowerCase());
+  if (judge) {
+    if (password !== judge.password) throw Error("Check the password shown on the demo card.");
+    const { role, businessIndex } = judge;
+    const account = { role, businessIndex, email: judge.email, id: -1 - businessIndex, active: true, demo: true };
+    const seed = await import("./seed.json");
+    demo = { account, state: structuredClone(seed.default) };
+    return { account, token: "" };
+  }
   const response = await fetch(apiUrl + "/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -75,6 +88,11 @@ export async function createAccount(values: Record<string, string>): Promise<Ses
 }
 
 export async function signOut() {
+  if (demo) {
+    demo = null;
+    version = 0;
+    return;
+  }
   try {
     await json("/auth/logout", { method: "POST" });
   } finally {
@@ -92,12 +110,18 @@ export async function changePassword(currentPassword: string, newPassword: strin
 }
 
 export async function loadWorkspace() {
+  if (demo) return { ...demo, revision: version };
   const snapshot = await json("/workspace");
   version = snapshot.revision;
   return snapshot;
 }
 
 export function persist(state: unknown, onError: (message: string) => void) {
+  if (demo) {
+    demo.state = state;
+    version++;
+    return;
+  }
   const body = structuredClone(state);
   queue = queue
     .then(async () => {
@@ -114,6 +138,16 @@ export function persist(state: unknown, onError: (message: string) => void) {
 }
 
 export async function confirmStock(inventoryIds: number[]) {
+  if (demo) {
+    const stamp = Date.now();
+    const { account, state } = demo;
+    const records = [...new Set(inventoryIds)].map(id => state.inv[id]);
+    if (records.some(item => !item || item.s !== account.businessIndex || item.deleted)) {
+      throw Error("Choose active stock belonging to this company.");
+    }
+    for (const item of records) Object.assign(item, { time: stamp, verifiedAt: stamp, verifiedBy: account.id });
+    return { count: records.length, confirmedAt: stamp, revision: ++version };
+  }
   await queue;
   const result = await json("/stock/confirm", {
     method: "POST",

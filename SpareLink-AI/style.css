@@ -116,47 +116,48 @@ body {
   margin: 0;
   color: #be3442;
 }
-.test-accounts {
-  margin-top: 18px;
-  padding: 14px;
-  border: 1px solid #eac17a;
-  border-radius: 10px;
-  background: #fff9eb;
-  color: #633b09;
-  font-size: 12px;
+.judge-panel {
+  background: #10294a;
+  color: white;
+  border-radius: 16px;
+  padding: clamp(18px, 3vw, 30px);
+  align-self: center;
+  min-width: 0;
 }
-.test-accounts-heading {
+.judge-label, .judge-card strong {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-weight: 700;
 }
-.test-accounts p {
-  margin: 6px 0;
-  color: #704c21;
-}
-.test-accounts ul {
+.judge-label, .judge-panel p strong { color: #ffba87; }
+.judge-panel h2 { margin: 12px 0 6px; color: white; }
+.judge-panel p { color: #deebfc; line-height: 1.5; margin: 0 0 16px; }
+.judge-panel p[role="note"] { margin: 16px 0 0; font-size: 13px; }
+.judge-panel .judge-card {
   display: grid;
-  gap: 7px;
-  margin: 10px 0;
-  padding: 0;
-  list-style: none;
+  justify-content: stretch;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  margin-top: 10px;
+  padding: 14px;
+  text-align: left;
+  color: #405573;
+  background: white;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  font-size: 13px;
+  white-space: normal;
 }
-.test-accounts li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+.judge-panel .judge-card:hover, .judge-panel .judge-card:focus-visible {
+  background: #fff6ec;
+  border-color: #ff994d;
 }
-.test-accounts li span {
-  min-width: 54px;
-  font-weight: 600;
-}
-.test-accounts code {
-  overflow-wrap: anywhere;
-}
-.test-accounts small {
-  color: #704c21;
-}
+.judge-card strong { justify-content: space-between; font-size: 16px; color: #10294a; }
+.judge-card strong span { color: #963507; font-size: 13px; }
+.judge-card > span { display: grid; grid-template-columns: 78px 1fr; }
+.judge-card code { color: #10294a; overflow-wrap: anywhere; }
 .auth-benefits {
   align-self: center;
   background: #10294a;
