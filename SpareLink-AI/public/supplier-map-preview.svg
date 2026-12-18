@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" role="img" aria-labelledby="title desc">
+  <title id="title">Spare-part supplier locator</title>
+  <desc id="desc">A factory origin with distance rings and nearby spare-part suppliers.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#dbe5ef" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#173252" flood-opacity=".18"/>
+    </filter>
+  </defs>
+  <rect width="960" height="500" fill="#f8fbfe"/>
+  <rect width="960" height="500" fill="url(#grid)"/>
+  <path d="M0 112H960M0 344H960M166 0V500M732 0V500" stroke="#cdd9e7" stroke-width="2" opacity=".6"/>
+  <g fill="none" stroke="#4c84bd" stroke-dasharray="7 8">
+    <circle cx="480" cy="250" r="82" fill="#74a8e51a" stroke-width="1.5"/>
+    <circle cx="480" cy="250" r="152" fill="#74a8e50c" stroke-width="1.5"/>
+    <circle cx="480" cy="250" r="220" fill="#74a8e506" stroke-width="1.5"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="13" fill="#55718f" font-weight="600">
+    <text x="552" y="182">2 km</text><text x="632" y="114">5 km</text><text x="707" y="48">10 km</text>
+  </g>
+  <g filter="url(#shadow)">
+    <path d="M360 211c-12 0-21 9-21 21 0 16 21 36 21 36s21-20 21-36c0-12-9-21-21-21Z" fill="#0b9a6c" stroke="white" stroke-width="3"/>
+    <circle cx="360" cy="232" r="6" fill="white"/>
+    <path d="M620 155c-12 0-21 9-21 21 0 16 21 36 21 36s21-20 21-36c0-12-9-21-21-21Z" fill="#0b9a6c" stroke="white" stroke-width="3"/>
+    <circle cx="620" cy="176" r="6" fill="white"/>
+    <path d="M278 341c-12 0-21 9-21 21 0 16 21 36 21 36s21-20 21-36c0-12-9-21-21-21Z" fill="#e99118" stroke="white" stroke-width="3"/>
+    <circle cx="278" cy="362" r="6" fill="white"/>
+    <path d="M702 332c-12 0-21 9-21 21 0 16 21 36 21 36s21-20 21-36c0-12-9-21-21-21Z" fill="#d8474a" stroke="white" stroke-width="3"/>
+    <circle cx="702" cy="353" r="6" fill="white"/>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="451" y="221" width="58" height="58" rx="12" fill="#347dd1" stroke="white" stroke-width="5"/>
+    <path d="M463 263v-25l10 6v-7l10 6v-10l10 7v23h-30Zm8 0v-8h7v8m8-14h3m-3 7h3" fill="white" stroke="white" stroke-width="1.4" stroke-linejoin="round"/>
+  </g>
+  <g font-family="Arial, sans-serif" fill="#274a6e">
+    <text x="480" y="306" text-anchor="middle" font-size="16" font-weight="700">Your factory</text>
+    <text x="480" y="329" text-anchor="middle" font-size="13">Search nearby available spares</text>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="14" fill="#35536f">
+    <text x="307" y="202">Bearing supplier</text><text x="654" y="146">Automation dealer</text>
+    <text x="158" y="338">Repair shop</text><text x="720" y="326">Industrial spares</text>
+  </g>
+</svg>
