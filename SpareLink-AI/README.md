@@ -75,7 +75,15 @@ The first SQLite startup creates `manager@sparelink.local`, `supplier@sparelink.
 
 ## Use Supabase PostgreSQL
 
-FastAPI handles sign-in and permissions. The browser talks to FastAPI through `VITE_WORKSPACE_API`. Only the backend connects to PostgreSQL. Supabase Auth and the browser Data API are outside this workflow.
+FastAPI handles company sign-in and permissions through `VITE_WORKSPACE_API`. Only the backend connects directly to PostgreSQL.
+
+### Hackathon profiles
+
+The two judge logins and the three original local email addresses paired with their published default password open isolated sample workspaces. The sample Admin can review suppliers in memory. Refresh or **Exit demo** to reset. Use a custom password for real FastAPI accounts, including local SQLite accounts. The original default pairs always open the demo in this frontend.
+
+Demo sign-in requires internet access. The browser looks up a public profile identifier using the read-only Supabase function `sparelink_demo_profile`. These profiles are separate from Supabase Auth and never grant FastAPI sessions. Keep `sparelink_demo` out of the exposed schemas. For another project, apply the [demo migration](./supabase/migrations/20261218164031_isolated_judge_profiles.sql) and set both `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` before building. Use only a browser publishable key.
+
+### Company workspace
 
 | Backend setting | What happens |
 | --- | --- |

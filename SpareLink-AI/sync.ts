@@ -21,6 +21,41 @@ export const judgeAccounts = [
 ];
 let demo: { account: Account; state: any } | null = null;
 
+// These are browser settings. Only the public, read-only demo lookup uses them.
+const demoUrl = import.meta.env.VITE_SUPABASE_URL || "https://bsokhrpnzuydhbcfehbn.supabase.co";
+const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_LaL4VH5Sufq1St_0_inbug_DEBpJFdq";
+
+async function digest(text: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function demoLogin(email: string, password: string): Promise<Session | null> {
+  const judge = judgeAccounts.find(entry => entry.email === email);
+  if (judge) {
+    if (password !== judge.password) throw Error("Check the password shown on the demo card.");
+  } else {
+    if (!["manager", "supplier", "admin"].some(name => email === name + "@sparelink.local")) return null;
+    // Custom company passwords must go only to FastAPI.
+    if (await digest(password) !== "25b7e2c607ba2cc150fbce9c7c316988af52baa1563a3216f825cc561dff9bf7") return null;
+  }
+  const profile_id = await digest("sparelink-demo-v1:" + email + ":" + password);
+  const response = await fetch(demoUrl + "/rest/v1/rpc/sparelink_demo_profile", {
+    method: "POST",
+    headers: { apikey: publishableKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ profile_id }),
+    signal: AbortSignal.timeout(10000),
+  }).catch(() => { throw Error("Cannot reach the demo service. Check your connection and retry."); });
+  if (!response.ok) throw Error("Demo sign-in is unavailable. Please try again.");
+  const [profile] = await response.json();
+  if (profile?.email !== email) throw Error("This demo account is unavailable.");
+  const { role, business_index: businessIndex } = profile;
+  const account = { role, businessIndex, email, id: -1 - businessIndex, active: true, demo: true };
+  const seed = await import("./seed.json");
+  demo = { account, state: structuredClone(seed.default) };
+  return { account, token: "" };
+}
+
 export function activeSession(): Session | null {
   try {
     const stored = JSON.parse(localStorage.getItem(sessionKey) || "null");
@@ -55,15 +90,8 @@ async function json(path: string, options: RequestInit = {}) {
 }
 
 export async function signIn(email: string, password: string): Promise<Session> {
-  const judge = judgeAccounts.find(entry => entry.email === email.trim().toLowerCase());
-  if (judge) {
-    if (password !== judge.password) throw Error("Check the password shown on the demo card.");
-    const { role, businessIndex } = judge;
-    const account = { role, businessIndex, email: judge.email, id: -1 - businessIndex, active: true, demo: true };
-    const seed = await import("./seed.json");
-    demo = { account, state: structuredClone(seed.default) };
-    return { account, token: "" };
-  }
+  const walkthrough = await demoLogin(email.trim().toLowerCase(), password);
+  if (walkthrough) return walkthrough;
   const response = await fetch(apiUrl + "/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -142,7 +170,7 @@ export async function confirmStock(inventoryIds: number[]) {
     const stamp = Date.now();
     const { account, state } = demo;
     const records = [...new Set(inventoryIds)].map(id => state.inv[id]);
-    if (records.some(item => !item || item.s !== account.businessIndex || item.deleted)) {
+    if (records.some(item => !item || (account.role !== "Admin" && item.s !== account.businessIndex) || item.deleted)) {
       throw Error("Choose active stock belonging to this company.");
     }
     for (const item of records) Object.assign(item, { time: stamp, verifiedAt: stamp, verifiedBy: account.id });
@@ -180,6 +208,15 @@ export async function downloadSupplierDocument(index: number) {
 }
 
 export async function reviewSupplier(businessIndex: number, status: string) {
+  if (demo) {
+    const business = demo.state.biz[businessIndex];
+    if (demo.account.role !== "Admin" || !business || ![1, 2].includes(business.role)) {
+      throw Error("Only a demo administrator can review sample suppliers.");
+    }
+    business.status = status;
+    business.verification = { ...business.verification, state: status, reviewedAt: Date.now(), reviewedBy: demo.account.id };
+    return { status, revision: ++version };
+  }
   await queue;
   const result = await json("/supplier/" + businessIndex + "/verify", {
     method: "POST",

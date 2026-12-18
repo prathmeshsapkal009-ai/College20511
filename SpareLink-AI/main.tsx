@@ -2216,7 +2216,7 @@ function App({ initial, account, onSignOut }: { initial: any; account: Account; 
           <span>Verification</span>{tag(user.status, user.status === "Verified" ? "green" : "orange")}
         </div>
         {seller && user.status !== "Verified" && action("Complete supplier verification", () => go(17), "primary")}
-        {action("Change password", () => open("Change password", form(async (values) => {
+        {!account.demo && action("Change password", () => open("Change password", form(async (values) => {
           try {
             await changePassword(values.current_password, values.new_password);
             note("Password updated");
