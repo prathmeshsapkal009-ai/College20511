@@ -13,7 +13,7 @@ button { cursor: pointer; }
 .eyebrow { margin: 0; color: #e66b26; font-size: 11px; font-weight: 700; letter-spacing: 1.1px; text-transform: uppercase; }
 .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 20px; }
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 39px; padding: 9px 13px; border: 1px solid #72859d; border-radius: 8px; color: white; background: transparent; text-decoration: none; font-weight: 600; }
-.button.primary { border-color: #f66b1b; background: #f66b1b; }
+.button.primary { border-color: #b94309; background: #b94309; }
 .file-button input { display: none; }
 .source-card { padding: 16px; border: 1px solid #3d526c; border-radius: 12px; background: #ffffff0d; }
 .source-card span, .source-card small { display: block; color: #b6c5d7; font-size: 11px; }
@@ -32,7 +32,8 @@ button { cursor: pointer; }
 .explorer-top, .filters { display: flex; justify-content: space-between; gap: 16px; align-items: end; }
 h2, h3 { margin: 4px 0 0; letter-spacing: -.7px; }
 h2 { font-size: 24px; }
-.text-button { padding: 5px; border: 0; color: #d85916; background: transparent; font-weight: 700; }
+.text-button { padding: 5px; border: 0; color: #a43b08; background: transparent; font-weight: 700; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #3274c5; outline-offset: 2px; }
 .tabs { display: flex; gap: 20px; margin-top: 24px; border-bottom: 1px solid #dbe3ed; }
 .tab { padding: 10px 2px; border: 0; border-bottom: 2px solid transparent; color: #64758d; background: transparent; font-weight: 700; }
 .tab.active { border-bottom-color: #f66b1b; color: #112039; }

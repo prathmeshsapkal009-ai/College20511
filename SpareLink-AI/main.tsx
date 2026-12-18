@@ -16,6 +16,7 @@ import {
   Settings,
   PanelLeft,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ArrowRight,
   Factory,
@@ -82,6 +83,12 @@ import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
 import "@fontsource/inter/latin-700.css";
 import "./style.css";
+import AuthGate from "./components/AuthGate";
+import ImportReview from "./components/ImportReview";
+import SupplierMap from "./components/SupplierMap";
+import PhotoPicker from "./components/PhotoPicker";
+import LabelScanner from "./components/LabelScanner";
+import { canonicalPartQuery, localPartName } from "./lib/partLanguage";
 const pages = [
   "Dashboard",
   "Find parts",
@@ -94,7 +101,7 @@ const pages = [
   "Analytics",
   "Cost calculator",
   "Knowledge graph",
-  "AI assistant",
+  "Procurement assistant",
   "Settings",
   "Multi-part request",
   "Businesses",
@@ -102,6 +109,7 @@ const pages = [
   "Sign in",
   "Register business",
   "Welcome",
+  "Inventory planning",
 ];
 const icons = [
   LayoutDashboard,
@@ -122,11 +130,11 @@ const icons = [
   Bell,
 ];
 const hindi =
-    "डैशबोर्ड|पार्ट खोजें|इन्वेंटरी|आपातकालीन अनुरोध|ऑर्डर|मार्केटप्लेस|आपूर्तिकर्ता मानचित्र|स्टॉक अलर्ट|विश्लेषण|लागत कैलकुलेटर|ज्ञान ग्राफ़|एआई सहायक|सेटिंग्स|बहु-पार्ट अनुरोध|व्यवसाय|सूचनाएँ".split(
+    "डैशबोर्ड|पार्ट खोजें|इन्वेंटरी|आपातकालीन अनुरोध|ऑर्डर|मार्केटप्लेस|आपूर्तिकर्ता मानचित्र|स्टॉक अलर्ट|विश्लेषण|लागत कैलकुलेटर|ज्ञान ग्राफ़|खरीद सहायक|सेटिंग्स|बहु-पार्ट अनुरोध|व्यवसाय|सूचनाएँ|इन्वेंटरी योजना".split(
       "|",
     ),
   mr =
-    "डॅशबोर्ड|भाग शोधा|साठा|तातडीच्या विनंत्या|ऑर्डर|बाजारपेठ|पुरवठादार नकाशा|साठा सूचना|विश्लेषण|खर्च गणक|ज्ञान आलेख|एआय सहाय्यक|सेटिंग्ज|बहु-भाग विनंती|व्यवसाय|सूचना".split(
+    "डॅशबोर्ड|भाग शोधा|साठा|तातडीच्या विनंत्या|ऑर्डर|बाजारपेठ|पुरवठादार नकाशा|साठा सूचना|विश्लेषण|खर्च गणक|ज्ञान आलेख|खरेदी सहाय्यक|सेटिंग्ज|बहु-भाग विनंती|व्यवसाय|सूचना|साठा नियोजन".split(
       "|",
     );
 const stages = [
@@ -152,7 +160,6 @@ const stages = [
       .toISOString()
       .slice(0, 16),
   sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
-const localApi = import.meta.env.VITE_DEMO_API || "http://127.0.0.1:8000";
 const Pic = ({ a }) =>
   a.photo ? (
     <img className="pic" src={a.photo} />
@@ -167,11 +174,11 @@ const Pic = ({ a }) =>
   ) : (
     <Box />
   );
-const part = (a) => (
+const part = (a, lang = "English") => (
   <div className="row">
     <Pic a={a} />
     <div>
-      <b>{a.name}</b>
+      <b>{localPartName(a.name, lang)}</b>
       <small>
         {a.brand} · {a.model}
       </small>
@@ -246,15 +253,68 @@ const form = (fn, children, btn) => (
     <button className="primary full">{btn}</button>
   </form>
 );
-import { loadDemo, persist } from "./sync";
-function App({ initial }) {
+import {
+  activeSession,
+  changePassword,
+  confirmStock,
+  downloadSupplierDocument,
+  loadWorkspace,
+  persist,
+  reviewSupplier,
+  signOut,
+  submitSupplierOnboarding,
+  type Account,
+} from "./sync";
+function StartupFallback({ failed = false }) {
+  return (
+    <main className="startup-fallback">
+      <section>
+        <div className="startup-brand">Spare<span>Link</span></div>
+        <h1>{failed ? "Workspace is unavailable" : "Loading your spare-part network"}</h1>
+        <p>
+          {failed
+            ? "Reload the workspace to continue locating nearby spare parts."
+            : "Preparing supplier locations, inventory, and procurement activity."}
+        </p>
+        <img
+          src="/supplier-map-preview.svg"
+          alt="Supplier locator with a central factory and nearby spare suppliers"
+        />
+        {failed && <button className="primary" onClick={() => window.location.reload()}>Reload workspace</button>}
+      </section>
+    </main>
+  );
+}
+class AppBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error) {
+    console.error("SpareLink workspace error", error);
+  }
+  render() {
+    return this.state.failed ? <StartupFallback failed /> : this.props.children;
+  }
+}
+function App({ initial, account, onSignOut }: { initial: any; account: Account; onSignOut: () => void }) {
   const [d, set] = use(
-      () => initial || JSON.parse(localStorage.spareV3 || "null") || seed(),
+      () => {
+        try {
+          return initial || JSON.parse(localStorage.spareV3 || "null") || seed();
+        } catch {
+          return initial || seed();
+        }
+      },
     ),
     [page, P] = use(0),
+    [routeTrail, RT] = use([]),
+    [routeFuture, RF] = use([]),
     [modal, M] = use(null),
     [q, Q] = use(""),
-    [role, R] = use(0),
     [lang, L] = use("English"),
     [dark, D] = use(false),
     [mini, C] = use(false),
@@ -265,9 +325,6 @@ function App({ initial }) {
     [qty, U] = use(1),
     [sort, S] = use("Best match"),
     [photo, H] = use(""),
-    [scanFile, SF] = use(null),
-    [scanResult, SR] = use(null),
-    [scanning, SC] = use(false),
     [lines, J] = use([
       { model: "6205-2RS", q: 4 },
       { model: "E2E-X5ME1", q: 2 },
@@ -289,16 +346,18 @@ function App({ initial }) {
       lang === "English" ? en : lang === "हिन्दी" ? hi : ma,
     labels = tr(pages, hindi, mr);
   let timer = React.useRef(null);
+  const photoRef = React.useRef("");
   function note(msg) {
     T(msg);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => T(""), 4000);
   }
   const { biz, inv, orders, requests, logs, prefs } = d,
-    me = [0, 1, 9, 0][role] ?? role,
-    admin = role === 3,
+    role = Math.max(0, roles.indexOf(account.role)),
+    me = account.businessIndex,
+    admin = account.role === "Admin",
     user = biz[me],
-    seller = user.role !== 0;
+    seller = !admin && user.role !== 0;
   function save(msg = "") {
     if (msg) {
       logs.unshift({ msg, at: now(), wa: prefs.wa, email: prefs.email });
@@ -311,14 +370,79 @@ function App({ initial }) {
     }
     set({ ...d });
   }
-  function go(p, query = "") {
-    P(p);
-    Q(query);
+  async function confirmInventory(records) {
+    const selected = records.filter((item) => !item.deleted);
+    if (!selected.length) return note("No active stock records to confirm");
+    try {
+      const result = await confirmStock(selected.map((item) => item.id));
+      const snapshot = await loadWorkspace();
+      set(snapshot.state);
+      note(result.count + " stock records confirmed and shared live");
+    } catch (error) {
+      note(error.message || "Unable to confirm stock");
+    }
+  }
+  async function reviewBusiness(businessIndex, status) {
+    try {
+      await reviewSupplier(businessIndex, status);
+      const snapshot = await loadWorkspace();
+      set(snapshot.state);
+      note("Supplier verification " + status.toLowerCase());
+    } catch (error) {
+      note(error.message || "Unable to review supplier");
+    }
+  }
+  const route = () => ({ page, q, filter, qty, sort });
+  function applyRoute(next) {
+    P(next.page);
+    Q(next.q || "");
+    F(next.filter || {});
+    U(next.qty || 1);
+    S(next.sort || "Best match");
     M(null);
-    F({});
     B(false);
     H("");
     window.scrollTo(0, 0);
+  }
+  function go(p, query = "", options = {}) {
+    const next = {
+      page: p,
+      q: query,
+      filter: options.keepFilters ? filter : {},
+      qty: options.keepFilters ? qty : 1,
+      sort: options.keepFilters ? sort : "Best match",
+    };
+    if (
+      next.page === page &&
+      next.q === q &&
+      JSON.stringify(next.filter) === JSON.stringify(filter) &&
+      next.qty === qty &&
+      next.sort === sort
+    ) {
+      M(null);
+      B(false);
+      return;
+    }
+    RT((trail) => [...trail.slice(-24), route()]);
+    RF([]);
+    applyRoute(next);
+  }
+  function goBack() {
+    const previous = routeTrail.at(-1);
+    if (!previous) {
+      if (page !== 0) go(0);
+      return;
+    }
+    RT((trail) => trail.slice(0, -1));
+    RF((future) => [route(), ...future].slice(0, 25));
+    applyRoute(previous);
+  }
+  function goForward() {
+    const next = routeFuture[0];
+    if (!next) return;
+    RF((future) => future.slice(1));
+    RT((trail) => [...trail.slice(-24), route()]);
+    applyRoute(next);
   }
   function open(title, body) {
     M({ title, body });
@@ -386,7 +510,12 @@ function App({ initial }) {
       W((x) => x + 1);
     }, 3000);
     function sync(e) {
-      if (e.key === "spareV3") set(JSON.parse(e.newValue));
+      if (e.key !== "spareV3" || !e.newValue) return;
+      try {
+        set(JSON.parse(e.newValue));
+      } catch {
+        // Ignore malformed data from another browser tab.
+      }
     }
     window.addEventListener("storage", sync);
     return () => {
@@ -418,19 +547,18 @@ function App({ initial }) {
       );
       if (matches.length) {
         r.offers = matches.map((a) => {
-          a.time = now();
           return {
             item: a.id,
             q: r.q,
             eta: a.eta,
             price: a.price,
-            confirmed: true,
+            confirmed: false,
             at: now(),
           };
         });
         save(
           matches.length +
-            " simulated stock confirmations & quotes · " +
+            " supplier matches awaiting stock confirmation · " +
             r.model,
         );
       } else if (radius !== r.radius) {
@@ -466,9 +594,10 @@ function App({ initial }) {
     "Highest trust": (a, b) => trust(biz[b.s]) - trust(biz[a.s]),
   };
   function matches(a, q) {
-    if (parts.some((x) => x.model.toLowerCase() === q.trim().toLowerCase()))
-      return a.model.toLowerCase() === q.trim().toLowerCase();
-    return q
+    const query = canonicalPartQuery(q).trim();
+    if (parts.some((x) => x.model.toLowerCase() === query))
+      return a.model.toLowerCase() === query;
+    return query
       .trim()
       .toLowerCase()
       .split(/\s+/)
@@ -561,7 +690,7 @@ function App({ initial }) {
     return (
       <>
         <p>
-          {n} unit(s) · 18% illustrative tax · ranking assumes exact model.
+          {n} unit(s) · 18% tax estimate · ranking assumes exact model.
           Check specifications before reserving.
         </p>
         {table(
@@ -600,17 +729,18 @@ function App({ initial }) {
   }
   function sosForm(a = null) {
     H("");
+    photoRef.current = "";
     open("Emergency SOS request", () =>
       form(
         (v) => {
           let r = {
             ...v,
-            photo,
+            photo: photoRef.current,
             id: requests.length + 1,
             at: now(),
             offers: [],
             buyer: me,
-            auto: v.mode === "Simulate supplier replies",
+            auto: v.mode === "Automatic supplier replies",
             radius: +prefs.radii.split(",")[0],
           };
           requests.unshift(r);
@@ -638,8 +768,8 @@ function App({ initial }) {
             "Critical",
             "Production stopped",
           ])}
-          {field("Demo mode", "mode", "Simulate supplier replies", [
-            "Simulate supplier replies",
+          {field("Supplier response", "mode", "Automatic supplier replies", [
+            "Automatic supplier replies",
             "Manual quotes",
           ])}
           {uploadPhoto()}
@@ -649,113 +779,17 @@ function App({ initial }) {
       ),
     );
   }
-  function uploadPhoto(onFile = null) {
-    return (
-      <label>
-        Photo (optional)
-        <input
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          onChange={(e) => {
-            let f = e.target.files[0];
-            if (!f) return;
-            if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size > 3000000)
-              return note("Choose a PNG, JPEG or WebP under 3 MB");
-            onFile?.(f);
-            let img = new Image();
-            img.onload = () => {
-              let c = document.createElement("canvas"),
-                s = Math.min(1, 500 / img.width, 500 / img.height);
-              c.width = img.width * s;
-              c.height = img.height * s;
-              c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-              H(c.toDataURL("image/jpeg", 0.7));
-              URL.revokeObjectURL(img.src);
-            };
-            img.onerror = () => note("Unreadable image");
-            img.src = URL.createObjectURL(f);
-          }}
-        />
-      </label>
-    );
+  function uploadPhoto() {
+    return <PhotoPicker onSelect={(_, thumbnail) => { photoRef.current = thumbnail; H(thumbnail); }} />;
   }
   function scan(ocr = false) {
-    H("");
-    SF(null);
-    SR(null);
-    open(ocr ? "Scan inventory register" : "Read part label", () => (
-      <>
-        <p>
-          OpenCV cleans the image locally before OCR. Review detected values
-          before they are added; a scan never confirms physical stock.
-        </p>
-        {uploadPhoto((file) => {
-          SF(file);
-          SR(null);
-        })}
-        {photo ? <img width="100" src={photo} /> : <Pic a={inv[0]} />}
-        <div className="wrap">
-          {action(
-            scanning ? "Scanning…" : "Scan image",
-            async () => {
-              if (!scanFile) return note("Choose a clear register or label image first");
-              SC(true);
-              try {
-                let body = new FormData();
-                body.append("image", scanFile);
-                body.append(
-                  "language",
-                  lang === "हिन्दी" ? "eng+hin" : lang === "मराठी" ? "eng+mar" : "eng",
-                );
-                let res = await fetch(localApi + "/scan/ocr", {
-                  method: "POST",
-                  body,
-                });
-                let data = await res.json().catch(() => ({}));
-                if (!res.ok) throw Error(data.detail || "The scanner is unavailable");
-                SR(data);
-                if (!data.rows?.length) note("No complete inventory rows found. Try a flatter, brighter image.");
-              } catch (error) {
-                note(error.message || "Unable to scan this image");
-              } finally {
-                SC(false);
-              }
-            },
-            "primary",
-          )}
-          {scanResult?.rows?.length > 0 &&
-            action(
-              ocr ? "Review rows for import" : "Search detected model",
-              () => {
-                let rows = scanResult.rows;
-                if (ocr) preview(rows);
-                else go(1, rows[0].model);
-              },
-            )}
-        </div>
-        {scanResult && (
-          <>
-            <small>
-              OCR language: {scanResult.language} · {scanResult.message}
-            </small>
-            {table(
-              "Part number|Part name|Qty|Brand|Price|Confidence",
-              scanResult.rows.map((row) => [
-                row.model,
-                row.name,
-                row.n,
-                row.brand || "—",
-                row.price ? money(row.price) : "—",
-                row.confidence + "%",
-              ]),
-            )}
-            {scanResult.warnings?.map((warning, index) => (
-              <small key={index}>• {warning}</small>
-            ))}
-          </>
-        )}
-      </>
-    ));
+    open(ocr ? "Scan inventory register" : "Read part label", <LabelScanner
+      register={ocr}
+      lang={lang}
+      onSearch={(model) => go(1, model)}
+      onAdd={(row, thumbnail) => edit(null, row, thumbnail)}
+      onReview={(rows) => preview(rows)}
+    />);
   }
   function voice() {
     let V = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -790,8 +824,9 @@ function App({ initial }) {
       {action(tr("Search", "खोजें", "शोधा"), () => go(1, q), "primary")}
     </div>
   );
-  function edit(a = null) {
+  function edit(a = null, scanned = null, scannedPhoto = "") {
     H("");
+    photoRef.current = scannedPhoto;
     open(a ? "Edit inventory" : "Add part", () =>
       form(
         (v) => {
@@ -803,8 +838,8 @@ function App({ initial }) {
             ...v,
             k: names.indexOf(v.name),
             share: v.share === "Public surplus",
-            time: now(),
-            photo: photo || a?.photo,
+            time: a?.time || 0,
+            photo: photoRef.current || a?.photo,
           };
           if (a) Object.assign(a, data);
           else
@@ -820,8 +855,8 @@ function App({ initial }) {
           M(null);
         },
         <>
-          {field("Part name", "name", a?.name)}
-          {field("Part number", "model", a?.model)}
+          {field("Part name", "name", a?.name || scanned?.name)}
+          {field("Part number", "model", a?.model || scanned?.model)}
           {field("Brand", "brand", a?.brand)}
           {field("Specifications", "spec", a?.spec || "Unconfirmed")}
           {field("Physical stock", "n", a?.n ?? 1, "number")}
@@ -840,61 +875,38 @@ function App({ initial }) {
     );
   }
   function preview(rows, bom = false) {
-    let seen = new Set(),
-      valid = rows.map((v) => {
-        let ok =
-          v.model &&
-          !seen.has(v.model) &&
-          Number.isInteger(+v.n) &&
-          +v.n >= (bom ? 1 : 0) &&
-          (bom || (v.name && !my.some((a) => a.model === v.model)));
-        seen.add(v.model);
-        return ok;
-      });
     open(
-      "Import preview",
-      <>
-        {table(
-          "Model|Part|Qty|Validation",
-          rows.map((v, i) => [
-            v.model,
-            v.name,
-            v.n,
-            valid[i] ? "Ready" : "Invalid or duplicate",
-          ]),
-        )}
-        {action(
-          "Import valid rows",
-          () => {
-            let good = rows.filter((_, i) => valid[i]);
-            if (!good.length) return note("No valid rows");
-            if (bom) J(good.map((v) => ({ model: v.model, q: +v.n })));
-            else
-              good.forEach((v) =>
-                inv.push({
-                  id: inv.length,
-                  s: me,
-                  name: v.name,
-                  brand: v.brand || "Unknown",
-                  model: v.model,
-                  k: names.indexOf(v.name),
-                  spec: "Unconfirmed",
-                  n: +v.n,
-                  r: 0,
-                  min: 0,
-                  share: false,
-                  price: Math.max(0, +v.price || 0),
-                  eta: 35,
-                  fee: 60,
-                  time: 0,
-                }),
-              );
-            save("Imported " + good.length + " records");
-            M(null);
-          },
-          "primary",
-        )}
-      </>,
+      "Review import",
+      <ImportReview
+        rows={rows}
+        bom={bom}
+        existingModels={my.map((item) => item.model)}
+        onImport={(good) => {
+          if (bom) J(good.map((v) => ({ model: v.model, q: +v.n })));
+          else
+            good.forEach((v) =>
+              inv.push({
+                id: inv.length,
+                s: me,
+                name: v.name,
+                brand: v.brand || "Unknown",
+                model: v.model,
+                k: names.indexOf(v.name),
+                spec: "Unconfirmed",
+                n: +v.n,
+                r: 0,
+                min: 0,
+                share: false,
+                price: Math.max(0, +v.price || 0),
+                eta: 35,
+                fee: 60,
+                time: 0,
+              }),
+            );
+          save("Imported " + good.length + " reviewed records");
+          M(null);
+        }}
+      />,
     );
   }
   function upload(bom = false) {
@@ -983,7 +995,6 @@ function App({ initial }) {
       "Confirm physical stock",
       form(
         (v) => {
-          a.time = now();
           if (v.q > free(a) || v.eta > r.limit)
             return note("Check quantity and delivery limit");
           r.offers = r.offers.filter((o) => o.item !== a.id);
@@ -992,7 +1003,7 @@ function App({ initial }) {
           M(null);
         },
         <>
-          {part(a)}
+          {part(a, lang)}
           <p>{free(a)} shareable</p>
           {field("Quantity", "q", r.q, "number", r.q)}
           {field("Unit price", "price", a.price, "number", 1)}
@@ -1010,7 +1021,7 @@ function App({ initial }) {
     open(
       "Purchase order #" + o.id,
       <>
-        {part(a)}
+        {part(a, lang)}
         <p>
           {loc(a)} · {biz[a.s].area} · {o.eta} min
         </p>
@@ -1032,7 +1043,7 @@ function App({ initial }) {
           {action("Print PO", () => window.print())}
           {o.stage < 5 &&
             action(
-              "Demo · " + stages[o.stage + 1],
+              "Update · " + stages[o.stage + 1],
               () => advance(o, o.stage + 1),
               "primary",
             )}
@@ -1057,7 +1068,7 @@ function App({ initial }) {
     return table(
       "Part|Order ID|Supplier|Quantity|Total|Status|Details",
       arr.map((o) => [
-        part(inv[o.item]),
+        part(inv[o.item], lang),
         "#" + o.id,
         loc(inv[o.item]),
         o.q,
@@ -1131,8 +1142,7 @@ function App({ initial }) {
     );
   }
   function assistantAnswer(question) {
-    let s = question
-        .toLowerCase()
+    let s = canonicalPartQuery(question)
         .replaceAll("बेयरिंग", "bearing")
         .replaceAll("बेअरिंग", "bearing")
         .replaceAll("सेंसर", "sensor")
@@ -1164,7 +1174,7 @@ function App({ initial }) {
     if (urgent) {
       let rows = low.map((a) => [
         a.model,
-        a.name,
+        localPartName(a.name, lang),
         avail(a),
         a.min,
         avail(a) ? "Low stock" : "Out of stock",
@@ -1180,7 +1190,7 @@ function App({ initial }) {
     if (surplus) {
       let rows = listed.slice(0, 8).map((a) => [
         a.model,
-        a.name,
+        localPartName(a.name, lang),
         loc(a),
         free(a),
         money(a.price),
@@ -1217,7 +1227,7 @@ function App({ initial }) {
       rows: candidates.map((a) => [
         loc(a),
         a.model,
-        a.name,
+        localPartName(a.name, lang),
         free(a),
         money(a.price),
         a.eta + " min",
@@ -1306,7 +1316,7 @@ function App({ initial }) {
   function alerts(arr) {
     return arr.map((a) => (
       <button className="alert" key={a.id} onClick={() => go(1, a.model)}>
-        {part(a)}
+        {part(a, lang)}
         {tag(
           avail(a) ? avail(a) + " left" : "Out of stock",
           avail(a) < 4 ? "red" : "orange",
@@ -1542,7 +1552,7 @@ function App({ initial }) {
         <div className="cards">
           {arr.slice(0, filter.max || 18).map((a) => (
             <section key={a.id}>
-              {part(a)}
+              {part(a, lang)}
               <p>
                 {a.spec} ·{" "}
                 {a.model.toLowerCase() === q.toLowerCase()
@@ -1607,7 +1617,7 @@ function App({ initial }) {
                               buyer: me,
                               status: "Pending",
                             });
-                            save("Demo enquiry recorded for " + loc(a));
+                            save("Enquiry recorded for " + loc(a));
                             M(null);
                           },
                           <>
@@ -1656,8 +1666,21 @@ function App({ initial }) {
   }
   function inventory() {
     return (
-      <section>
-        <div className="wrap">
+      <>
+        {seller && (
+          <section className="stock-update-panel">
+            <div>
+              <h3>Live stock update</h3>
+              <p>Confirm the physical count before making supplier stock visible to buyers.</p>
+            </div>
+            <div className="wrap">
+              {tag(user.status === "Verified" ? "Verified supplier" : "Verification pending", user.status === "Verified" ? "green" : "orange")}
+              {action("Confirm all active stock", () => confirmInventory(my), "primary")}
+            </div>
+          </section>
+        )}
+        <section>
+          <div className="wrap">
           <input
             placeholder="Filter inventory"
             value={q}
@@ -1666,6 +1689,7 @@ function App({ initial }) {
           {!admin && (
             <>
               {action("Import CSV / Excel", () => upload())}
+              {action("Scan part label", () => scan(false))}
               {action(
                 <>
                   <ScanLine /> Scan register
@@ -1681,7 +1705,7 @@ function App({ initial }) {
           my
             .filter((a) => matches(a, q))
             .map((a) => [
-              part(a),
+              part(a, lang),
               a.n,
               a.r,
               avail(a),
@@ -1701,10 +1725,7 @@ function App({ initial }) {
                   {action("Edit", () => edit(a), "link")}
                   {action(
                     "Verify",
-                    () => {
-                      a.time = now();
-                      save("Physical count confirmed");
-                    },
+                    () => confirmInventory([a]),
                     "link",
                   )}
                   {!a.r &&
@@ -1723,8 +1744,9 @@ function App({ initial }) {
                 </div>
               ),
             ]),
-        )}
-      </section>
+          )}
+        </section>
+      </>
     );
   }
   function requestPage() {
@@ -1760,7 +1782,7 @@ function App({ initial }) {
                   ) : (
                     <p>
                       Waiting for physical confirmation ·{" "}
-                      {r.auto ? "Simulated replies enabled" : "Manual quotes"}
+                      {r.auto ? "Automatic replies enabled" : "Manual quotes"}
                     </p>
                   )}
                   {action("Close request", () => {
@@ -1919,6 +1941,216 @@ function App({ initial }) {
       </>
     );
   }
+  function planner() {
+    const cutoff = now() - 90 * 24 * hour;
+    const rankedByValue = [...my]
+      .filter((a) => !a.deleted)
+      .sort((a, b) => avail(b) * b.price - avail(a) * a.price);
+    const stockValue = sum(rankedByValue, (a) => avail(a) * a.price) || 1;
+    let cumulative = 0,
+      bands = new Map();
+    rankedByValue.forEach((a) => {
+      cumulative += avail(a) * a.price;
+      let share = cumulative / stockValue;
+      bands.set(a.id, share <= 0.7 ? "A" : share <= 0.9 ? "B" : "C");
+    });
+    const plans = my
+      .filter((a) => !a.deleted)
+      .map((a) => {
+        const completed = orders.filter(
+          (o) =>
+            o.buyer === me &&
+            o.stage === 6 &&
+            o.at >= cutoff &&
+            inv[o.item]?.model === a.model,
+        );
+        const consumed = sum(completed, (o) => o.q);
+        const daily = consumed / 90;
+        const leadDays = Math.max(1, Math.ceil(a.eta / 60 / 24));
+        const available = avail(a);
+        const daysCover = daily ? available / daily : null;
+        const target = Math.max(a.min, Math.ceil(daily * (leadDays + 14)));
+        const reorder = Math.max(0, target - available);
+        const excessTarget = Math.max(a.min, Math.ceil(daily * (leadDays + 30)));
+        const excess = Math.max(0, available - (daily ? excessTarget : a.min * 2));
+        const urgency =
+          available === 0
+            ? "Critical"
+            : reorder && (available <= a.min || (daysCover !== null && daysCover <= leadDays + 7))
+              ? "Reorder"
+              : excess
+                ? "Excess"
+                : "Monitor";
+        return {
+          a,
+          consumed,
+          daily,
+          leadDays,
+          available,
+          daysCover,
+          target,
+          reorder,
+          excess,
+          urgency,
+          band: bands.get(a.id) || "C",
+          confidence: consumed >= 12 ? "High" : consumed >= 4 ? "Medium" : "Low",
+        };
+      })
+      .sort(
+        (a, b) =>
+          ["Critical", "Reorder", "Excess", "Monitor"].indexOf(a.urgency) -
+          ["Critical", "Reorder", "Excess", "Monitor"].indexOf(b.urgency),
+      );
+    const reorders = plans.filter((x) => x.reorder > 0),
+      excess = plans.filter((x) => x.excess > 0),
+      orderValue = sum(reorders, (x) => x.reorder * x.a.price),
+      recoverable = sum(excess, (x) => x.excess * x.a.price),
+      chart = plans
+        .filter((x) => x.reorder > 0 || x.excess > 0)
+        .slice(0, 7)
+        .map((x) => ({
+          model: x.a.model,
+          Available: x.available,
+          Target: x.target,
+        })),
+      supplierWatch = biz
+        .map((b, i) => ({
+          b,
+          i,
+          risk: Math.max(0, 96 - b.ontime) + Math.max(0, b.response - 5) * 2 + Math.max(0, 96 - b.accuracy),
+        }))
+        .filter((x) => x.b.role !== 0 && x.b.status === "Verified")
+        .sort((a, b) => b.risk - a.risk)
+        .slice(0, 5);
+    const modelGroups = new Map();
+    plans.forEach((x) => {
+      const key = (x.a.brand + "|" + x.a.model).toLowerCase().replace(/\s+/g, "");
+      modelGroups.set(key, [...(modelGroups.get(key) || []), x]);
+    });
+    const duplicateGroups = [...modelGroups.values()].filter((group) => group.length > 1);
+    const unconfirmed = plans.filter((x) => x.a.spec === "Unconfirmed");
+    const inactiveExcess = plans.filter((x) => x.consumed === 0 && x.excess > 0);
+    return (
+      <>
+        {stats([
+          ["Reorder actions", reorders.length, ClipboardList, "red", 19],
+          ["Suggested purchase", money(orderValue), ShoppingCart, "orange", 1],
+          ["Excess value", money(recoverable), Store, "purple", 5],
+          ["A-class value", money(sum(plans.filter((x) => x.band === "A"), (x) => x.available * x.a.price)), ChartNoAxesCombined, "blue", 2],
+        ])}
+        <div className="split">
+          <section>
+            <div className="between">
+              <div>
+                <h3>Projected stock position</h3>
+                <p>Available stock compared with the calculated target for parts that need attention.</p>
+              </div>
+              {tag("90-day signal", "blue")}
+            </div>
+            {chart.length ? (
+              <ResponsiveContainer width="100%" height={250}>
+                <BarChart data={chart} margin={{ top: 12, right: 8, left: -26, bottom: 0 }}>
+                  <CartesianGrid vertical={false} strokeDasharray="4 4" stroke="var(--line)" />
+                  <XAxis dataKey="model" axisLine={false} tickLine={false} minTickGap={12} />
+                  <YAxis axisLine={false} tickLine={false} allowDecimals={false} />
+                  <Tooltip contentStyle={{ background: "var(--paper)" }} />
+                  <Bar dataKey="Available" fill="#3577ef" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Target" fill="#ff7a2c" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <p>No reorder or excess-stock signals at the current threshold.</p>
+            )}
+            <small>Targets combine minimum stock, completed-order demand over 90 days, and the recorded delivery estimate. Low history is flagged, not assumed.</small>
+          </section>
+          <section>
+            <h3>Recommended next actions</h3>
+            {plans.filter((x) => x.urgency !== "Monitor").slice(0, 5).map((x) => (
+              <div className="planning-action" key={x.a.id}>
+                {part(x.a, lang)}
+                <div className="grow">
+                  <b>{x.urgency === "Excess" ? "List surplus" : "Replenish stock"}</b>
+                  <small>
+                    {x.urgency === "Excess"
+                      ? x.excess + " units above the holding threshold"
+                      : x.reorder + " units to reach the calculated target"}
+                  </small>
+                </div>
+                {action(
+                  x.urgency === "Excess" ? "Marketplace" : "Find suppliers",
+                  () => go(x.urgency === "Excess" ? 5 : 1, x.a.model),
+                  "link",
+                )}
+              </div>
+            ))}
+            {!plans.some((x) => x.urgency !== "Monitor") && <p>Inventory is currently within the planning thresholds.</p>}
+          </section>
+        </div>
+        <section>
+          {heading("Stock planning actions", tag(reorders.length + " reorder signals", reorders.length ? "red" : "green"))}
+          {table(
+            "Class|Part|Available|Demand signal|Days cover|Target|Action|Confidence",
+            plans.map((x) => [
+              tag(x.band, x.band === "A" ? "red" : x.band === "B" ? "orange" : "blue"),
+              part(x.a, lang),
+              x.available,
+              x.consumed ? x.consumed + " units / 90 days" : "No completed-order history",
+              x.daysCover === null ? "—" : x.daysCover.toFixed(1) + " days",
+              x.target,
+              x.urgency === "Excess"
+                ? tag("List " + x.excess + " surplus", "purple")
+                : x.reorder
+                  ? tag("Order " + x.reorder, x.urgency === "Critical" ? "red" : "orange")
+                  : tag("Monitor", "green"),
+              tag(x.confidence, x.confidence === "High" ? "green" : x.confidence === "Medium" ? "orange" : "gray"),
+            ]),
+          )}
+        </section>
+        <section>
+          {heading("Supplier delivery watch", link("Open supplier map", 6))}
+          <p>Prioritizes lower on-time performance, slower response, and lower stock accuracy. This is a watch signal, not a supplier rating replacement.</p>
+          {table(
+            "Supplier|On time|Response|Stock accuracy|Watch signal|Action",
+            supplierWatch.map(({ b, i, risk }) => [
+              b.name,
+              b.ontime + "%",
+              b.response + " min",
+              b.accuracy + "%",
+              tag(risk >= 16 ? "Review alternatives" : risk >= 8 ? "Monitor" : "Stable", risk >= 16 ? "red" : risk >= 8 ? "orange" : "green"),
+              action("View supplier", () => profile(i), "link"),
+            ]),
+          )}
+        </section>
+        <section>
+          {heading("Catalog quality signals")}
+          <p>These checks surface records for review; they do not merge parts or mark a part obsolete automatically.</p>
+          {table(
+            "Signal|Records|Why it matters|Next step",
+            [
+              [
+                "Potential duplicate models",
+                duplicateGroups.length,
+                "Same brand and model appear more than once in this inventory.",
+                duplicateGroups.length ? action("Review inventory", () => go(2), "link") : tag("Clear", "green"),
+              ],
+              [
+                "Unconfirmed specifications",
+                unconfirmed.length,
+                "Supplier matching and compatibility need verified specifications.",
+                unconfirmed.length ? action("Review inventory", () => go(2), "link") : tag("Clear", "green"),
+              ],
+              [
+                "Inactive excess stock",
+                inactiveExcess.length,
+                "No completed-order demand was found in the 90-day signal while stock remains above the threshold.",
+                inactiveExcess.length ? action("View marketplace", () => go(5), "link") : tag("Clear", "green"),
+              ],
+            ],
+          )}
+        </section>
+      </>
+    );
+  }
   function settings() {
     return (
       <section>
@@ -1926,7 +2158,7 @@ function App({ initial }) {
           {user.name} · {roles[role] || roles[user.role]}
         </h3>
         <p>
-          {user.area}, Nagpur · {user.status} · Synthetic demo
+          {user.area}, Nagpur · {user.status}
         </p>
         {form(
           (v) => {
@@ -1951,7 +2183,7 @@ function App({ initial }) {
             )}
             <label>
               <input type="checkbox" name="wa" defaultChecked={prefs.wa} />{" "}
-              Simulate WhatsApp
+              Enable WhatsApp
             </label>
             <label>
               <input
@@ -1959,31 +2191,15 @@ function App({ initial }) {
                 name="email"
                 defaultChecked={prefs.email}
               />{" "}
-              Simulate email
+              Enable email
             </label>
           </>,
           "Save preferences",
         )}
         <hr />
         <div className="wrap">
-          {action("Switch demo account", () => go(16))}
-          {action("Sign out", () => go(18))}
-          {action(
-            "Reset demo",
-            () => {
-              if (initial) {
-                Object.assign(d, seed());
-                save("Demo reset");
-                go(0);
-                return;
-              }
-              if (confirm("Discard local demo changes?")) {
-                localStorage.removeItem("spareV3");
-                location.reload();
-              }
-            },
-            "red",
-          )}
+          {action("Account", () => go(16))}
+          {action("Sign out", onSignOut)}
         </div>
       </section>
     );
@@ -1991,80 +2207,68 @@ function App({ initial }) {
   function accounts() {
     return (
       <section>
-        <h2>Choose a demo account</h2>
-        <p>Simulated sign-in · synthetic data only</p>
-        {roles.map((r, i) => (
-          <button
-            key={i}
-            className="alert"
-            onClick={() => {
-              R(i);
-              go(0);
-            }}
-          >
-            {r}
-            <span>{i === 3 ? "Nagpur network" : biz[[0, 1, 9][i]].name}</span>
-            <ChevronRight />
-          </button>
-        ))}
-        {biz.slice(23).map((b, i) => (
-          <button
-            className="alert"
-            key={i}
-            onClick={() => {
-              if (b.status !== "Verified") return note(b.status);
-              R(23 + i);
-              go(0);
-            }}
-          >
-            {b.name} · {b.status}
-          </button>
-        ))}
-        {link("Register business", 17)}
+        <h2>Company account</h2>
+        <p>This workspace is tied to your signed-in company. Role switching is not available inside an active session.</p>
+        <div className="account-details">
+          <span>Company</span><b>{user.name}</b>
+          <span>Access</span><b>{account.role}</b>
+          <span>Email</span><b>{account.email}</b>
+          <span>Verification</span>{tag(user.status, user.status === "Verified" ? "green" : "orange")}
+        </div>
+        {seller && user.status !== "Verified" && action("Complete supplier verification", () => go(17), "primary")}
+        {action("Change password", () => open("Change password", form(async (values) => {
+          try {
+            await changePassword(values.current_password, values.new_password);
+            note("Password updated");
+            M(null);
+          } catch (error) {
+            note(error.message || "Unable to update password");
+          }
+        }, <>{field("Current password", "current_password", "", "password")}{field("New password", "new_password", "", "password")}</>, "Update password")))}
+        <button className="danger-action" onClick={onSignOut}>
+          <LogOut /> Sign out
+        </button>
       </section>
     );
   }
   function registration() {
+    if (!seller)
+      return (
+        <section>
+          <h3>Company verification</h3>
+          <p>Factory account verification is managed by the workspace administrator.</p>
+        </section>
+      );
     return (
       <section>
-        <p>
-          Demo only. Use fictitious details. Only the document filename is
-          recorded.
-        </p>
+        <h3>Supplier verification</h3>
+        <p>Submit company information for review. Stock stays private until the business is verified.</p>
         {form(
-          (v) => {
-            biz.push({
-              ...v,
-              lat: v.latitude,
-              lng: v.longitude,
-              role: roles.indexOf(v.type),
-              status: "Pending",
-              doc: v.doc.name,
-              done: 0,
-              accuracy: 0,
-              rating: 0,
-              ontime: 0,
-              response: 0,
-              cancel: 0,
-            });
-            save("Registration pending admin review");
-            go(16);
+          async (v) => {
+            try {
+              const payload = new FormData();
+              payload.append("registration", v.registration);
+              payload.append("document", v.doc);
+              payload.append("address", v.address);
+              payload.append("latitude", String(v.latitude));
+              payload.append("longitude", String(v.longitude));
+              await submitSupplierOnboarding(payload);
+              const snapshot = await loadWorkspace();
+              set(snapshot.state);
+              note("Verification submitted for review");
+              go(0);
+            } catch (error) {
+              note(error.message || "Unable to submit verification");
+            }
           },
           <>
-            {field("Business", "name")}
-            {field("Type", "type", "Factory", roles.slice(0, 3))}
-            {field("Representative", "owner")}
-            {field("Email", "email", "", "email")}
-            {field("Phone", "phone", "", "tel")}
-            {field("WhatsApp", "wa", "", "tel")}
             {field("GSTIN / registration", "registration")}
-            {field("Industrial area", "area", "", areas)}
             {field("Address", "address")}
             {field("Latitude", "latitude", 21.11, "number", -90)}
             {field("Longitude", "longitude", 79.01, "number", -180)}
             <label>
               Verification document
-              <input type="file" required name="doc" />
+              <input type="file" required name="doc" accept=".pdf,image/jpeg,image/png" />
             </label>
           </>,
           "Submit for review",
@@ -2100,7 +2304,17 @@ function App({ initial }) {
       case 5:
         return cards(true);
       case 6:
-        return <MapView biz={biz} inv={inv} profile={profile} user={user} />;
+        return (
+          <SupplierMap
+            biz={biz}
+            inv={inv}
+            profile={profile}
+            user={user}
+            lang={lang}
+            onBack={goBack}
+            canGoBack={routeTrail.length > 0 || page !== 0}
+          />
+        );
       case 7:
         return (
           <section>
@@ -2109,11 +2323,8 @@ function App({ initial }) {
             <h3>Verification reminders</h3>
             {outdated.map((a) => (
               <div className="alert" key={a.id}>
-                {part(a)}
-                {action("Confirm stock", () => {
-                  a.time = now();
-                  save("Stock verified");
-                })}
+                {part(a, lang)}
+                {action("Confirm stock", () => confirmInventory([a]))}
               </div>
             ))}
           </section>
@@ -2134,7 +2345,7 @@ function App({ initial }) {
             <div className="graph">
               <b>{a.k === 0 ? "Conveyor" : "Assembly line"} · uses</b>
               <span>↓</span>
-              {part(a)}
+              {part(a, lang)}
               <span>↑ Produced by {a.brand}</span>
               <h3>Stocked by</h3>
               <div className="wrap">
@@ -2237,18 +2448,13 @@ function App({ initial }) {
             {inbox()}
             {table(
               "Company|Type|Status|Review",
-              biz.map((b) => [
+              biz.map((b, i) => [
                 b.name,
                 roles[b.role],
                 b.status,
-                select(
-                  b.status,
-                  (x) => {
-                    b.status = x;
-                    save("Review saved");
-                  },
-                  ["Pending", "Verified", "Rejected"],
-                ),
+                b.role === 1 || b.role === 2
+                  ? <div className="wrap">{select(b.status, (status) => reviewBusiness(i, status), ["Pending", "Verified", "Rejected"])}{b.verification?.document && action("Document", () => downloadSupplierDocument(i).catch((error) => note(error.message)), "link")}</div>
+                  : "Not required",
               ]),
             )}
           </section>
@@ -2257,14 +2463,14 @@ function App({ initial }) {
         return (
           <section>
             {inbox()}
-            <h3>Demo notifications</h3>
-            <p>WhatsApp and email are simulated. No messages sent.</p>
+            <h3>Notifications</h3>
+            <p>WhatsApp and email delivery requires an approved integration.</p>
             {logs.map((l, i) => (
               <p key={i}>
                 {l.msg}
                 <small>
-                  {stamp(l.at)} · In-app {l.wa ? "· WhatsApp simulation" : ""}{" "}
-                  {l.email ? "· Email simulation" : ""}
+                  {stamp(l.at)} · In-app {l.wa ? "· WhatsApp enabled" : ""}{" "}
+                  {l.email ? "· Email enabled" : ""}
                 </small>
               </p>
             ))}
@@ -2279,16 +2485,18 @@ function App({ initial }) {
       case 18:
         return (
           <section>
-            <h1>SpareLink AI</h1>
+            <h1>SpareLink</h1>
             <p>Discover industrial spare parts across Nagpur.</p>
             {link("Sign in", 16)} {link("Register business", 17)}
           </section>
         );
+      case 19:
+        return planner();
     }
   }
   function nav(indices) {
     return indices.map((i) => {
-      let Icon = icons[i];
+      let Icon = icons[i] || ChartNoAxesCombined;
       return (
         <button
           key={i}
@@ -2318,14 +2526,14 @@ function App({ initial }) {
           <Hexagon />
           <CircleDot />
           <span>
-            SpareLink <b>AI</b>
+            Spare<span>Link</span>
           </span>
         </div>
         <nav>
           <small>WORKSPACE</small>
-          {nav(admin ? [0, 14, 2, 3, 4, 8] : [0, 1, 2, 3, 4, 5, 6])}
+          {nav(admin ? [0, 14, 2, 3, 4, 6, 8] : [0, 1, 2, 3, 4, 5, 6])}
           <small>TOOLS</small>
-          {nav(admin ? [7, 10] : [13, 7, 9, 10, 8])}
+          {nav(admin ? [7, 10, 19] : [13, 7, 9, 10, 8, 19])}
         </nav>
         <footer>
           {nav([11, 12])}
@@ -2333,7 +2541,7 @@ function App({ initial }) {
             <Factory />
             <span>
               {user.name}
-              <small>{roles[role] || roles[user.role]} · Demo</small>
+              <small>{roles[role] || roles[user.role]}</small>
             </span>
             <ChevronDown />
           </button>
@@ -2353,7 +2561,7 @@ function App({ initial }) {
             {user.area}, Nagpur
           </div>
           <div className="grow" />
-          <span className="demo">Demo data</span>
+          <span className="workspace-status">Workspace</span>
           {select(lang, L, ["English", "हिन्दी", "मराठी"])}
           <button title="Theme" onClick={() => D(!dark)}>
             {dark ? <Sun /> : <Moon />}
@@ -2364,13 +2572,12 @@ function App({ initial }) {
           <span className="divider" />
           <button className="account" onClick={() => go(16)}>
             <span className="avatar">
-              {["AK", "RS", "VM", "AD"][role] || "SL"}
+              {(user.name || "SL").split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}
             </span>
             <span>
-              {["Aditya Kulkarni", "Raj Shah", "Vijay More", "Admin"][role] ||
-                user.owner}
+              {user.owner || account.email}
               <small>
-                {roles[role] || roles[user.role]} {role === 0 ? "Manager" : ""}
+                {account.role}
               </small>
             </span>
             <ChevronDown />
@@ -2390,12 +2597,26 @@ function App({ initial }) {
                 </p>
               )}
             </div>
-            {[0, 1, 3].includes(page) && !admin && (
-              <button className="sos" onClick={() => sosForm()}>
-                <Siren />
-                {tr("Emergency SOS", "आपात SOS", "तातडीचा SOS")}
-              </button>
-            )}
+            <div className="page-actions">
+              {page !== 0 && (
+                <button className="page-nav" onClick={goBack}>
+                  <ChevronLeft />
+                  Back
+                </button>
+              )}
+              {routeFuture.length > 0 && (
+                <button className="page-nav" onClick={goForward}>
+                  Forward
+                  <ChevronRight />
+                </button>
+              )}
+              {[0, 1, 3].includes(page) && !admin && (
+                <button className="sos" onClick={() => sosForm()}>
+                  <Siren />
+                  {tr("Emergency SOS", "आपात SOS", "तातडीचा SOS")}
+                </button>
+              )}
+            </div>
           </div>
           {content()}
         </main>
@@ -2418,184 +2639,48 @@ function App({ initial }) {
     </div>
   );
 }
-import Lf from "leaflet";
-import "leaflet/dist/leaflet.css";
-function MapView({ biz, inv, user, profile }) {
-  const [radius, setRadius] = React.useState(5);
-  let suppliers = biz
-    .map((b, i) => {
-      let stock = inv.filter(
-          (a) =>
-            a.s === i && !a.deleted && a.share && free(a) > 0,
-        ),
-        featured = stock[0] || inv.find((a) => a.s === i && !a.deleted),
-        units = stock.reduce((total, a) => total + free(a), 0);
-      return {
-        b,
-        i,
-        stock,
-        featured,
-        units,
-        distanceKm: distance(user, b),
-        active: b.status === "Verified" && stock.length > 0,
-      };
-    })
-    .filter((x) => x.b.role !== 0 && x.b.status === "Verified")
-    .sort((a, b) => a.distanceKm - b.distanceKm);
-  let inRadius = suppliers.filter((supplier) => supplier.distanceKm <= radius);
+const root = createRoot(document.getElementById("root"));
+function WorkspaceRoot() {
+  const [session, setSession] = use(() => activeSession());
+  const [workspace, setWorkspace] = use(null);
+  const [failed, setFailed] = use(false);
   useEffect(() => {
-    let map = Lf.map("map", { zoomControl: false }).setView(
-      [user.lat, user.lng],
-      radius <= 2 ? 13 : radius <= 5 ? 12 : 11,
-    );
-    Lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "© OpenStreetMap contributors",
-    }).addTo(map);
-    Lf.control.zoom({ position: "bottomright" }).addTo(map);
-    [2, 5, 10]
-      .filter((ring) => ring <= radius)
-      .forEach((ring) =>
-        Lf.circle([user.lat, user.lng], {
-          radius: ring * 1000,
-          color: "#447bb8",
-          weight: ring === radius ? 1.4 : 1,
-          opacity: ring === radius ? 0.75 : 0.5,
-          dashArray: "5 6",
-          fillColor: "#5b9be7",
-          fillOpacity: ring === radius ? 0.07 : 0.025,
-          interactive: false,
-        }).addTo(map),
-      );
-    Lf.marker([user.lat, user.lng], {
-      icon: Lf.divIcon({
-        className: "origin-map-marker",
-        html: '<span class="origin-pin" title="Your factory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V8l5 3V8l5 3V5l6 4v10H4Z"/><path d="M8 19v-4h3v4M15 13h1M15 16h1"/></svg></span>',
-        iconSize: [42, 42],
-        iconAnchor: [21, 21],
-      }),
-    })
-      .bindTooltip("Your factory · search origin", { direction: "top", offset: [0, -17] })
-      .addTo(map);
-    inRadius.forEach(({ b, i, units, active, distanceKm }) => {
-      let text = document.createElement("div"),
-        name = document.createElement("b"),
-        detail = document.createElement("small");
-      name.textContent = b.name;
-      detail.textContent = active
-        ? units + " public units · " + distanceKm.toFixed(1) + " km"
-        : "No public stock shown";
-      text.append(name, detail);
-      let zone = !active
-        ? "empty"
-        : distanceKm <= 2
-          ? "near"
-          : distanceKm <= 5
-            ? "mid"
-            : "far";
-      Lf.marker([b.lat, b.lng], {
-        icon: Lf.divIcon({
-          className: "spare-map-marker",
-          html: `<span class="spare-pin ${zone}"><i></i></span>`,
-          iconSize: [24, 31],
-          iconAnchor: [12, 28],
-        }),
-      })
-        .bindTooltip(text)
-        .on("click", () => profile(i))
-        .addTo(map);
-    });
-    return () => map.remove();
-  }, [radius]);
+    if (!session) return;
+    setWorkspace(null);
+    setFailed(false);
+    loadWorkspace()
+      .then(setWorkspace)
+      .catch(() => {
+        setFailed(true);
+      });
+  }, [session]);
+  if (!session) return <AuthGate onAuthenticated={setSession} />;
+  if (failed) return (
+    <main className="startup-fallback"><section>
+      <h1>Unable to open your workspace</h1>
+      <p>Check that the local API is running, or sign in again if your session expired.</p>
+      <div className="wrap">
+        <button onClick={() => window.location.reload()}>Try again</button>
+        <button onClick={() => signOut().catch(() => {}).finally(() => { setWorkspace(null); setSession(null); })}>Sign in again</button>
+      </div>
+    </section></main>
+  );
+  if (!workspace) return <StartupFallback />;
   return (
-    <>
-      <section className="map-overview">
-        <div className="between">
-          <div>
-            <h3>Locate a spare near your factory</h3>
-            <p>Choose a search radius. Dashed rings show distance from your factory; pins show verified dealers and repair shops.</p>
-          </div>
-          <div className="map-legend">
-            <span><i className="near" /> Within 2 km</span>
-            <span><i className="mid" /> Within 5 km</span>
-            <span><i className="far" /> Up to 10 km</span>
-            <span><i className="empty" /> Check stock</span>
-          </div>
-        </div>
-        <div className="map-radius-controls" aria-label="Search radius">
-          {[2, 5, 10].map((km) => (
-            <button
-              key={km}
-              className={radius === km ? "selected" : ""}
-              onClick={() => setRadius(km)}
-            >
-              {km} km radius
-            </button>
-          ))}
-          <small>{inRadius.length} verified suppliers in this search area</small>
-        </div>
-        <div className="map-supplier-list">
-          {inRadius.slice(0, 6).map((supplier) => (
-            <button
-              className="map-supplier-card"
-              key={supplier.i}
-              onClick={() => profile(supplier.i)}
-            >
-              {supplier.featured ? (
-                <Pic a={supplier.featured} />
-              ) : (
-                <span className="supplier-image-placeholder"><Store /></span>
-              )}
-              <span className="map-supplier-body">
-                <b>{supplier.b.name}</b>
-                <small>
-                  {supplier.featured
-                    ? supplier.featured.name + " · " + supplier.featured.model
-                    : "No listed part image"}
-                </small>
-                <small>
-                  {supplier.distanceKm.toFixed(1)} km · {supplier.units || 0} public units · {trust(supplier.b) ?? "New"} trust
-                </small>
-              </span>
-              {tag(supplier.active ? "In stock" : "Check stock", supplier.active ? "green" : "orange")}
-            </button>
-          ))}
-          {!inRadius.length && <p>No verified suppliers in this range. Try a larger radius.</p>}
-        </div>
-      </section>
-      <section className="map-canvas">
-        <div className="map-stage">
-          <div id="map" style={{ height: 430, zIndex: 0 }} />
-          <div className="map-grid-overlay" aria-hidden="true" />
-          <div className="map-origin-label"><span /> Your factory</div>
-        </div>
-        <p>Search radius is straight-line distance · simulated coordinates · map tiles require internet</p>
-      </section>
-      <section>
-      {table(
-        "Supplier|Representative stock|Area|Distance|Public units|Trust|Action",
-        inRadius.map((supplier) => [
-          supplier.b.name,
-          supplier.featured ? part(supplier.featured) : "No listed stock",
-          supplier.b.area,
-          supplier.distanceKm.toFixed(1) + " km",
-          supplier.units,
-          trust(supplier.b) ?? "New",
-          action("View supplier", () => profile(supplier.i), "link"),
-        ]),
-      )}
-    </section>
-    </>
+    <App
+      initial={workspace.state}
+      account={workspace.account || session.account}
+      onSignOut={() => {
+        signOut().finally(() => {
+          setWorkspace(null);
+          setSession(null);
+        });
+      }}
+    />
   );
 }
-const root = createRoot(document.getElementById("root"));
-root.render(<p>Loading Nagpur inventory…</p>);
-loadDemo()
-  .then((initial) => root.render(<App initial={initial} />))
-  .catch(() =>
-    root.render(
-      <p>
-        Demo API unavailable. Start the local FastAPI server or clear
-        VITE_DEMO_API and restart Vite.
-      </p>,
-    ),
-  );
+root.render(
+  <AppBoundary>
+    <WorkspaceRoot />
+  </AppBoundary>,
+);

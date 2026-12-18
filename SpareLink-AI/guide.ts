@@ -62,7 +62,7 @@ async function loadWorkspace() {
     // A static deployment is expected to fall back to the committed seed.
   }
   workspace = await (await fetch(seedUrl)).json();
-  setSource("Seed JSON snapshot", "Static demo data; start the local API for live updates");
+  setSource("Starter JSON snapshot", "Start the local API for workspace updates");
   render();
 }
 
