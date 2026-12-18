@@ -13,6 +13,11 @@ export type Account = {
 };
 export type Session = { token: string; account: Account };
 
+export async function isLocalWorkspace() {
+  const response = await fetch(apiUrl + "/health");
+  return response.ok && (await response.json()).database === "sqlite";
+}
+
 export function activeSession(): Session | null {
   try {
     const stored = JSON.parse(localStorage.getItem(sessionKey) || "null");

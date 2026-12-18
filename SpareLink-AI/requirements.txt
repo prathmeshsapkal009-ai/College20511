@@ -6,3 +6,6 @@ python-multipart>=0.0.20
 numpy>=2.0
 opencv-python-headless>=4.12
 pytesseract>=0.3.13
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+python-dotenv==1.2.4

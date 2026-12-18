@@ -1,4 +1,6 @@
+import os
 import tempfile
+from contextlib import contextmanager
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -6,6 +8,15 @@ from fastapi.testclient import TestClient
 import api
 import cv2
 import numpy as np
+
+
+@contextmanager
+def local_client():
+    # Never use a configured Supabase project or the developer's local database.
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SPARELINK_SETUP_PASSWORD=""):
+        with patch.object(api, "db", api.Database(Path(tmp) / "test.db")), TestClient(api.app) as client:
+            yield client
+
 
 class WorkspaceTests(unittest.TestCase):
     def test_ocr_row_parser(self):
@@ -33,10 +44,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn('n', rows[0])
 
     def test_label_upload_uses_label_parser(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            api.db = Path(tmp) / 'test.db'
-            api.init()
-            client = TestClient(api.app)
+        with local_client() as client:
             login = client.post('/auth/login', json={'email': 'manager@sparelink.local', 'password': 'ChangeMe!123'}).json()
             image = cv2.imencode('.png', np.full((60, 180, 3), 255, np.uint8))[1].tobytes()
             data = {'text': ['SKF', '6205-2RS'], 'conf': ['94', '98'], 'left': [10, 70], 'top': [10, 10], 'height': [18, 18]}
@@ -47,10 +55,8 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(response.json()['rows'][0]['model'], '6205-2RS')
 
     def test_inventory(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            api.db = Path(tmp)/'test.db'
-            api.init()
-            c=TestClient(api.app)
+        with local_client() as c:
+            self.assertEqual(c.get('/health').json()['database'], 'sqlite')
             self.assertEqual(c.get('/workspace').status_code, 401)
             manager = c.post('/auth/login', json={
                 'email': 'manager@sparelink.local', 'password': 'ChangeMe!123'
@@ -81,10 +87,7 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(c.post('/stock/confirm', json={'inventory_ids': [0]}, headers=supplier_headers).status_code, 403)
 
     def test_onboarding_and_company_restrictions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            api.db = Path(tmp) / 'test.db'
-            api.init()
-            c = TestClient(api.app)
+        with local_client() as c:
             result = c.post('/auth/register', json={
                 'email': 'new@example.com', 'password': 'SecurePassword!1',
                 'business_name': 'New Supplier', 'role': 'Supplier'

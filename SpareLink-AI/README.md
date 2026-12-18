@@ -71,7 +71,24 @@ $env:VITE_WORKSPACE_API = "http://127.0.0.1:8000"
 npm run dev
 ```
 
-The first local startup creates three accounts: `manager@sparelink.local`, `supplier@sparelink.local`, and `admin@sparelink.local`. Their initial password is `ChangeMe!123`. Set `SPARELINK_SETUP_PASSWORD` before the first API start to choose a different setup password.
+The first SQLite startup creates `manager@sparelink.local`, `supplier@sparelink.local`, and `admin@sparelink.local`. Their initial password is `ChangeMe!123`. Set `SPARELINK_SETUP_PASSWORD` before the first API start to choose a different setup password. The local testing accounts panel appears only with the Vite development server and SQLite.
+
+## Use Supabase PostgreSQL
+
+FastAPI handles sign-in and permissions. The browser talks to FastAPI through `VITE_WORKSPACE_API`. Only the backend connects to PostgreSQL. Supabase Auth and the browser Data API are outside this workflow.
+
+| Backend setting | What happens |
+| --- | --- |
+| `SUPABASE_DB_URL` blank | The API uses the local `sparelink.sqlite` file. |
+| `SUPABASE_DB_URL` set | The API uses the private `sparelink` schema. A connection failure stops startup. |
+| `SPARELINK_SETUP_PASSWORD` | Required once for a new PostgreSQL workspace. Choose a unique password with at least 12 characters. |
+
+1. **Check the schema.** If the `sparelink` schema already contains six tables, skip installation. For a new Supabase project, run the [workspace migration](./supabase/migrations/20261218154359_sparelink_private_workspace.sql) once as the database owner in the SQL Editor. It creates six empty tables with row level security enabled. Keep this schema private. The separate `schema.sql` file is an archived design.
+2. **Set backend secrets.** Copy [`.env.example`](./.env.example) to `.env` beside `api.py` if you do not have one. In the Supabase dashboard open **Connect → Session pooler** and copy the [PostgreSQL URI](https://supabase.com/docs/guides/database/connecting-to-postgres) on port 5432 into `SUPABASE_DB_URL`. Replace the password placeholder with the URL-encoded database password. Remote connections require TLS. Use `sslmode=verify-full` with a trusted root certificate for hostname verification. Set a different password for `SPARELINK_SETUP_PASSWORD`. On a hosted backend, use its secret settings. Keep both secrets out of Git, Netlify frontend settings and all `VITE_` variables.
+3. **Decide when to initialize.** To keep all six tables empty, stop here. The first successful API startup with both settings loads the bundled `seed.json` and creates only `admin@sparelink.local`. It never copies your local SQLite records, accounts, sessions or supplier documents. Register other companies through the app.
+4. **Start and verify.** Run `python -m uvicorn api:app --host 127.0.0.1 --port 8000`. Open [GET /health](http://127.0.0.1:8000/health) and check that `database` is `postgresql`. Sign in with the setup password and change it. Remove `SPARELINK_SETUP_PASSWORD` from the backend environment after setup. Future restarts preserve existing data.
+
+For a local check run `python -m unittest -v test_api test_postgres`. The integration tests run only when `SPARELINK_TEST_DB_URL` points at a separate local PostgreSQL server on `127.0.0.1` with the Supabase roles `anon`, `authenticated` and `service_role`. The test user needs permission to create disposable databases. The tests ignore the application's database URL.
 
 ## Local OCR
 
@@ -86,13 +103,14 @@ Use a well-lit, flat image with headings such as `model`, `name`, and `quantity`
 | Businesses | Factories, dealers, and repair shops around Hingna MIDC, Butibori, and MIHAN. |
 | Inventory | Parts including bearings, sensors, belts, valves, motors, gears, pumps, relays, seals, and pneumatic components. |
 | Transactions | Procurement requests, quotes, orders, reservations, alerts, and downtime records. |
-| Source | [`seed.json`](./seed.json), which the local API loads into SQLite on first run. |
+| Source | [`seed.json`](./seed.json), which the API loads when initializing a new workspace. |
 
 ## API endpoints
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /workspace` | Return the current local workspace and revision. |
+| `GET /health` | Check workspace access and identify the active database engine. |
+| `GET /workspace` | Return the current workspace and revision. |
 | `PUT /workspace` | Persist a valid workspace revision; returns `409` on a stale revision. |
 | `POST /auth/login` | Start an authenticated company session. |
 | `POST /auth/register` | Create a pending company account. |
@@ -104,7 +122,7 @@ Use a well-lit, flat image with headings such as `model`, `name`, and `quantity`
 | `POST /scan/ocr` | Read a JPEG, PNG, or WebP register image and return detected rows plus confidence. |
 | `GET /graph/{model}` | Return graph edges for a stocked part model. |
 
-The local API uses password-hashed, time-limited company sessions and restricts stock confirmation and supplier verification by role. **This is still a trusted-workstation application, not secure multi-tenant access**: authenticated accounts receive the full workspace, and full-workspace writes do not yet enforce every order, request and message permission. Reservations involving another company's inventory may be rejected by the current stock-edit guard. Do not expose the service to a network or use real private business data until those workflows move to authorized server-side transactions with tenant-scoped reads. A production deployment also needs HTTPS, a managed secret store, password reset, stock-release jobs, and consent-aware messaging.
+The API hashes passwords, expires sessions and restricts stock confirmation and supplier verification by role. **Keep the API on a trusted workstation.** All signed-in accounts can read the full workspace, regardless of database engine. Full-workspace writes still lack some order, request and message permission checks. Reservations involving another company's inventory may be rejected by the current stock-edit guard. Keep the API private until reads are scoped by company and authorized server-side transactions handle those workflows. A production deployment also needs HTTPS, a managed secret store, password reset, stock-release jobs and consent-aware messaging.
 
 ## Important operating limits
 

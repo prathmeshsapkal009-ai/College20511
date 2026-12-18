@@ -1,11 +1,18 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Building2, KeyRound, LoaderCircle, ShieldAlert, UserPlus } from "lucide-react";
-import { createAccount, signIn, type Session } from "../sync";
+import { createAccount, isLocalWorkspace, signIn, type Session } from "../sync";
 
 export default function AuthGate({ onAuthenticated }: { onAuthenticated: (session: Session) => void }) {
   const [mode, setMode] = useState<"signin" | "register">("signin");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showTestAccounts, setShowTestAccounts] = useState(false);
+
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      isLocalWorkspace().then(setShowTestAccounts).catch(() => setShowTestAccounts(false));
+    }
+  }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,7 +70,7 @@ export default function AuthGate({ onAuthenticated }: { onAuthenticated: (sessio
             {busy ? "Please wait" : mode === "signin" ? "Sign in" : "Create account"}
           </button>
         </form>
-        {mode === "signin" && (
+        {import.meta.env.DEV && showTestAccounts && mode === "signin" && (
           <div className="test-accounts" role="note" aria-labelledby="test-accounts-heading">
             <div className="test-accounts-heading">
               <ShieldAlert aria-hidden="true" />

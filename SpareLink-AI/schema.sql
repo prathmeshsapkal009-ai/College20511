@@ -1,4 +1,5 @@
--- Supabase staging schema. Run once in a fresh test project.
+-- Archived relational design. The FastAPI backend uses supabase/migrations instead.
+-- Do not apply this file to the running SpareLink workspace.
 begin;
 create extension if not exists pgcrypto;
 create table businesses(id uuid primary key default gen_random_uuid(),name text not null,kind text not null,area text,lat double precision check(lat between -90 and 90),lng double precision check(lng between -180 and 180),status text default 'Pending' check(status in ('Pending','Verified','Rejected')));

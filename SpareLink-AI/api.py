@@ -1,26 +1,39 @@
 """Local SpareLink workspace backend. Bind to loopback only.
 
-The OCR route deliberately keeps recognition on the workstation: OpenCV cleans a
-scanned register and Tesseract reads it. Nothing is uploaded to a third party.
+OpenCV and Tesseract run on the API host. Workspace storage can be local
+SQLite or a backend-only PostgreSQL connection to Supabase.
 """
 from pathlib import Path
-import hashlib, hmac, json, math, os, re, secrets, sqlite3, time
+import hashlib, hmac, json, math, os, re, secrets, time
 from collections import defaultdict
-from contextlib import closing
+from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
 import pytesseract
 import httpx
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import networkx as nx
 
-app = FastAPI(title="SpareLink workspace service",version="1.2")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173","http://127.0.0.1:5173"],allow_methods=["GET","PUT","POST"],allow_headers=["Content-Type", "Authorization"])
+from database import Connection, Database
+
 root = Path(__file__).resolve().parent
-db = root/"sparelink.sqlite"
+load_dotenv(root / ".env", interpolate=False)
+db = Database(root / "sparelink.sqlite", os.getenv("SUPABASE_DB_URL", ""))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    with db.running():
+        init()
+        yield
+
+
+app = FastAPI(title="SpareLink workspace service", version="1.2", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173","http://127.0.0.1:5173"],allow_methods=["GET","PUT","POST"],allow_headers=["Content-Type", "Authorization"])
 # The Windows installer does not refresh the PATH of already-open terminals.
 # Prefer an explicit override, then its normal install location, so the local
 # scanner works immediately after installation. Language packs live alongside
@@ -42,43 +55,47 @@ TESSDATA_CONFIG = (
     if TESSDATA_DIR.is_dir()
     else ""
 )
+
+
 def init():
-    with closing(sqlite3.connect(db)) as con:
-        con.execute("create table if not exists workspace (id integer primary key, revision integer, body text)")
-        con.execute("""create table if not exists accounts (
-            id integer primary key, email text unique not null, password_hash text not null,
-            business_index integer not null, role text not null, active integer not null default 1,
-            created_at integer not null
-        )""")
-        con.execute("""create table if not exists sessions (
-            token text primary key, account_id integer not null, expires_at integer not null,
-            created_at integer not null
-        )""")
-        con.execute("""create table if not exists stock_updates (
-            id integer primary key, business_index integer not null, inventory_id integer not null,
-            quantity integer not null, confirmed_at integer not null, account_id integer not null
-        )""")
-        con.execute("""create table if not exists route_cache (
-            cache_key text primary key, distance_km real not null, duration_min integer not null,
-            source text not null, expires_at integer not null
-        )""")
-        con.execute("""create table if not exists verification_documents (
-            business_index integer primary key, filename text not null, content_type text not null,
-            content blob not null, submitted_at integer not null
-        )""")
-        con.execute("insert or ignore into workspace values (1,0,?)",((root/"seed.json").read_text(),))
-        if not con.execute("select 1 from accounts limit 1").fetchone():
-            password = os.environ.get("SPARELINK_SETUP_PASSWORD", "ChangeMe!123")
-            for email, business_index, role in (
-                ("manager@sparelink.local", 0, "Factory"),
-                ("supplier@sparelink.local", 1, "Supplier"),
-                ("admin@sparelink.local", 0, "Admin"),
-            ):
+    """Bootstrap once, inside one transaction, without copying a local database."""
+    with db.transaction() as con:
+        if db.url:
+            # Serialize initial setup if several API workers start together.
+            con.execute("select pg_advisory_xact_lock(826551920)")
+        workspace_exists = con.execute("select 1 from workspace where id=1").fetchone()
+        accounts_exist = con.execute("select 1 from accounts limit 1").fetchone()
+        if workspace_exists and accounts_exist:
+            return
+        password = os.getenv("SPARELINK_SETUP_PASSWORD", "")
+        if db.url:
+            if workspace_exists or accounts_exist:
+                raise RuntimeError("Incomplete PostgreSQL workspace. Check the database before starting.")
+            if len(password.strip()) < 12 or password.strip() == "ChangeMe!123":
+                raise RuntimeError("Set a unique SPARELINK_SETUP_PASSWORD of at least 12 characters for the first PostgreSQL startup.")
+        else:
+            password = password or "ChangeMe!123"
+        if not workspace_exists:
+            con.execute(
+                "insert into workspace(id,revision,body) values (1,0,?) on conflict(id) do nothing",
+                ((root / "seed.json").read_text(encoding="utf-8"),),
+            )
+        if not accounts_exist:
+            accounts = []
+            if not db.url:
+                accounts.extend([
+                    ("manager@sparelink.local", 0, "Factory"),
+                    ("supplier@sparelink.local", 1, "Supplier"),
+                ])
+            accounts.append(("admin@sparelink.local", 0, "Admin"))
+            for email, business_index, role in accounts:
                 con.execute(
-                    "insert into accounts(email,password_hash,business_index,role,created_at) values(?,?,?,?,?)",
+                    """insert into accounts(email,password_hash,business_index,role,created_at)
+                       values(?,?,?,?,?) on conflict(email) do nothing""",
                     (email, password_hash(password), business_index, role, int(time.time())),
                 )
-        con.commit()
+
+
 class Snapshot(BaseModel):
     revision: int = Field(ge=0)
     state: dict
@@ -148,13 +165,18 @@ def account_payload(row: tuple) -> dict:
     }
 
 
-def issue_session(con: sqlite3.Connection, account_id: int) -> str:
+def session_key(token: str) -> str:
+    # Keep existing SQLite sessions valid. Only store a digest in Supabase.
+    return hashlib.sha256(token.encode()).hexdigest() if db.url else token
+
+
+def issue_session(con: Connection, account_id: int) -> str:
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     con.execute("delete from sessions where expires_at<?", (now,))
     con.execute(
         "insert into sessions(token,account_id,expires_at,created_at) values(?,?,?,?)",
-        (token, account_id, now + 60 * 60 * 12, now),
+        (session_key(token), account_id, now + 60 * 60 * 12, now),
     )
     return token
 
@@ -163,23 +185,23 @@ def current_account(authorization: str | None = Header(default=None)) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Sign in to access this workspace")
     token = authorization.removeprefix("Bearer ").strip()
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         row = con.execute(
             """select a.id,a.email,a.business_index,a.role,a.active,s.expires_at
                from sessions s join accounts a on a.id=s.account_id where s.token=?""",
-            (token,),
+            (session_key(token),),
         ).fetchone()
     if not row or row[5] < int(time.time()) or not row[4]:
         raise HTTPException(401, "Your sign-in has expired")
     return account_payload(row[:5])
 
 
-def read_workspace(con: sqlite3.Connection) -> tuple[int, dict]:
+def read_workspace(con: Connection) -> tuple[int, dict]:
     revision, body = con.execute("select revision,body from workspace where id=1").fetchone()
-    return revision, json.loads(body)
+    return revision, json.loads(body) if isinstance(body, str) else body
 
 
-def write_workspace(con: sqlite3.Connection, revision: int, state: dict) -> int:
+def write_workspace(con: Connection, revision: int, state: dict) -> int:
     changed = con.execute(
         "update workspace set revision=revision+1,body=? where id=1 and revision=?",
         (json.dumps(state), revision),
@@ -187,9 +209,6 @@ def write_workspace(con: sqlite3.Connection, revision: int, state: dict) -> int:
     if not changed.rowcount:
         raise HTTPException(409, "Reload before editing this version")
     return revision + 1
-
-
-init()
 
 
 # Common register headers. Values are kept deliberately small: the import UI
@@ -330,10 +349,18 @@ def labels_from_ocr(data: dict) -> list[dict]:
     return rows
 
 
+@app.get("/health")
+def health():
+    with db.transaction() as con:
+        if not con.execute("select 1 from workspace where id=1").fetchone():
+            raise HTTPException(503, "Workspace unavailable")
+    return {"status": "ok", "database": "postgresql" if db.url else "sqlite"}
+
+
 @app.post("/auth/login")
 def login(credentials: Credentials):
     email = credentials.email.strip().lower()
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         row = con.execute(
             "select id,email,password_hash,business_index,role,active from accounts where email=?",
             (email,),
@@ -341,7 +368,6 @@ def login(credentials: Credentials):
         if not row or not valid_password(credentials.password, row[2]) or not row[5]:
             raise HTTPException(401, "Email or password is incorrect")
         token = issue_session(con, row[0])
-        con.commit()
     return {"token": token, "account": account_payload((row[0], row[1], row[3], row[4], row[5]))}
 
 
@@ -355,7 +381,7 @@ def register_account(registration: Registration):
         raise HTTPException(422, "Use a password with at least 10 characters")
     if not business_name or registration.role not in {"Factory", "Supplier", "Repair shop"}:
         raise HTTPException(422, "Enter business details and a valid business type")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         if con.execute("select 1 from accounts where email=?", (email,)).fetchone():
             raise HTTPException(409, "An account already uses this email")
         revision, state = read_workspace(con)
@@ -378,12 +404,15 @@ def register_account(registration: Registration):
             "verification": {"state": "Not submitted"},
         })
         write_workspace(con, revision, state)
-        account_id = con.execute(
-            "insert into accounts(email,password_hash,business_index,role,created_at) values(?,?,?,?,?)",
+        created = con.execute(
+            """insert into accounts(email,password_hash,business_index,role,created_at)
+               values(?,?,?,?,?) on conflict(email) do nothing returning id""",
             (email, password_hash(registration.password), business_index, registration.role, int(time.time())),
-        ).lastrowid
+        ).fetchone()
+        if not created:
+            raise HTTPException(409, "An account already uses this email")
+        account_id = created[0]
         token = issue_session(con, account_id)
-        con.commit()
     return {
         "token": token,
         "account": {"id": account_id, "email": email, "businessIndex": business_index, "role": registration.role, "active": True},
@@ -398,9 +427,8 @@ def me(account: dict = Depends(current_account)):
 @app.post("/auth/logout")
 def logout(authorization: str | None = Header(default=None), account: dict = Depends(current_account)):
     token = authorization.removeprefix("Bearer ").strip()
-    with closing(sqlite3.connect(db)) as con:
-        con.execute("delete from sessions where token=?", (token,))
-        con.commit()
+    with db.transaction() as con:
+        con.execute("delete from sessions where token=?", (session_key(token),))
     return {"ok": True}
 
 
@@ -408,17 +436,16 @@ def logout(authorization: str | None = Header(default=None), account: dict = Dep
 def change_password(payload: PasswordChange, account: dict = Depends(current_account)):
     if len(payload.new_password) < 10:
         raise HTTPException(422, "Use a password with at least 10 characters")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         stored = con.execute("select password_hash from accounts where id=?", (account["id"],)).fetchone()
         if not stored or not valid_password(payload.current_password, stored[0]):
             raise HTTPException(401, "Current password is incorrect")
         con.execute("update accounts set password_hash=? where id=?", (password_hash(payload.new_password), account["id"]))
-        con.commit()
     return {"ok": True}
 
 
 @app.post("/supplier/onboarding")
-async def supplier_onboarding(registration: str = Form(...), address: str = Form(""), latitude: float = Form(...), longitude: float = Form(...), document: UploadFile = File(...), account: dict = Depends(current_account)):
+def supplier_onboarding(registration: str = Form(...), address: str = Form(""), latitude: float = Form(...), longitude: float = Form(...), document: UploadFile = File(...), account: dict = Depends(current_account)):
     if account["role"] not in {"Supplier", "Repair shop"}:
         raise HTTPException(403, "Only supplier and repair-shop accounts can submit verification")
     if not registration.strip() or not document.filename:
@@ -427,10 +454,10 @@ async def supplier_onboarding(registration: str = Form(...), address: str = Form
         raise HTTPException(422, "Invalid coordinates")
     if document.content_type not in {"application/pdf", "image/jpeg", "image/png"}:
         raise HTTPException(415, "Use a PDF, JPEG, or PNG document")
-    content = await document.read(5_000_001)
+    content = document.file.read(5_000_001)
     if not content or len(content) > 5_000_000:
         raise HTTPException(413, "Use a document under 5 MB")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         revision, state = read_workspace(con)
         business = state["biz"][account["businessIndex"]]
         business["status"] = "Pending"
@@ -448,8 +475,13 @@ async def supplier_onboarding(registration: str = Form(...), address: str = Form
             "at": int(time.time() * 1000), "wa": False, "email": False,
         })
         revision = write_workspace(con, revision, state)
-        con.execute("insert or replace into verification_documents values (?,?,?,?,?)", (account["businessIndex"], Path(document.filename).name, document.content_type, content, int(time.time())))
-        con.commit()
+        con.execute(
+            """insert into verification_documents(business_index,filename,content_type,content,submitted_at)
+               values (?,?,?,?,?) on conflict(business_index) do update set
+               filename=excluded.filename, content_type=excluded.content_type,
+               content=excluded.content, submitted_at=excluded.submitted_at""",
+            (account["businessIndex"], Path(document.filename).name, document.content_type, content, int(time.time())),
+        )
     return {"status": "Pending", "revision": revision}
 
 
@@ -457,7 +489,7 @@ async def supplier_onboarding(registration: str = Form(...), address: str = Form
 def supplier_document(business_index: int, account: dict = Depends(current_account)):
     if account["role"] != "Admin" and account["businessIndex"] != business_index:
         raise HTTPException(403, "Not permitted to view this document")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         row = con.execute("select content_type,content from verification_documents where business_index=?", (business_index,)).fetchone()
     if not row:
         raise HTTPException(404, "No verification document was submitted")
@@ -468,7 +500,7 @@ def supplier_document(business_index: int, account: dict = Depends(current_accou
 def confirm_stock(payload: StockConfirmation, account: dict = Depends(current_account)):
     if account["role"] not in {"Supplier", "Repair shop", "Factory", "Admin"}:
         raise HTTPException(403, "This account cannot confirm stock")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         revision, state = read_workspace(con)
         confirmed, stamp = [], int(time.time() * 1000)
         for inventory_id in set(payload.inventory_ids):
@@ -494,7 +526,6 @@ def confirm_stock(payload: StockConfirmation, account: dict = Depends(current_ac
             "at": stamp, "wa": False, "email": False,
         })
         revision = write_workspace(con, revision, state)
-        con.commit()
     return {"count": len(confirmed), "confirmedAt": stamp, "revision": revision}
 
 
@@ -504,7 +535,7 @@ def review_supplier(business_index: int, decision: VerificationDecision, account
         raise HTTPException(403, "Only administrators can review supplier verification")
     if decision.status not in {"Verified", "Rejected", "Pending"}:
         raise HTTPException(422, "Use Verified, Rejected, or Pending")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         revision, state = read_workspace(con)
         if business_index < 0 or business_index >= len(state["biz"]):
             raise HTTPException(404, "Business not found")
@@ -519,7 +550,6 @@ def review_supplier(business_index: int, decision: VerificationDecision, account
             "at": int(time.time() * 1000), "wa": False, "email": False,
         })
         revision = write_workspace(con, revision, state)
-        con.commit()
     return {"status": decision.status, "revision": revision}
 
 
@@ -534,30 +564,32 @@ def fallback_route(payload: RouteRequest) -> tuple[float, int]:
 
 
 @app.post("/route/estimate")
-async def route_estimate(payload: RouteRequest, account: dict = Depends(current_account)):
+def route_estimate(payload: RouteRequest, account: dict = Depends(current_account)):
     key = ":".join(str(round(value, 4)) for value in (payload.from_lat, payload.from_lng, payload.to_lat, payload.to_lng))
     now = int(time.time())
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         cached = con.execute("select distance_km,duration_min,source from route_cache where cache_key=? and expires_at>?", (key, now)).fetchone()
     if cached:
         return {"distanceKm": cached[0], "durationMin": cached[1], "source": cached[2], "cached": True}
     source = "road route"
     try:
         url = f"https://router.project-osrm.org/route/v1/driving/{payload.from_lng},{payload.from_lat};{payload.to_lng},{payload.to_lat}"
-        async with httpx.AsyncClient(timeout=6) as client:
-            response = await client.get(url, params={"overview": "false"})
+        with httpx.Client(timeout=6) as client:
+            response = client.get(url, params={"overview": "false"})
             route = response.json().get("routes", [])[0]
         distance_km = round(route["distance"] / 1000, 1)
         duration_min = max(1, round(route["duration"] / 60))
     except (httpx.HTTPError, IndexError, KeyError, TypeError, ValueError):
         distance_km, duration_min = fallback_route(payload)
         source = "distance fallback"
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         con.execute(
-            "insert or replace into route_cache(cache_key,distance_km,duration_min,source,expires_at) values(?,?,?,?,?)",
+            """insert into route_cache(cache_key,distance_km,duration_min,source,expires_at)
+               values(?,?,?,?,?) on conflict(cache_key) do update set
+               distance_km=excluded.distance_km, duration_min=excluded.duration_min,
+               source=excluded.source, expires_at=excluded.expires_at""",
             (key, distance_km, duration_min, source, now + 60 * 30),
         )
-        con.commit()
     return {"distanceKm": distance_km, "durationMin": duration_min, "source": source, "cached": False}
 
 
@@ -666,7 +698,7 @@ def validate_workspace_edit(before: dict, candidate: dict, account: dict) -> Non
 
 @app.get("/workspace")
 def read(account: dict = Depends(current_account)):
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         revision, state = read_workspace(con)
     return {"revision": revision, "state": state, "account": account}
 
@@ -682,18 +714,17 @@ def write(snapshot: Snapshot, account: dict = Depends(current_account)):
     for i,a in enumerate(s['inv']):
         if a['id']!=i or not 0<=a['r']<=a['n'] or reserved.get(i,0)!=a['r']:
             raise HTTPException(422,"Inconsistent stock")
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         revision, before = read_workspace(con)
         if revision != snapshot.revision:
             raise HTTPException(409,"Reload before editing this version")
         validate_workspace_edit(before, s, account)
         write_workspace(con, revision, s)
-        con.commit()
     return {"revision":snapshot.revision+1}
 
 @app.get("/graph/{model}")
 def graph(model:str, account: dict = Depends(current_account)):
-    with closing(sqlite3.connect(db)) as con:
+    with db.transaction() as con:
         _, s = read_workspace(con)
     g=nx.DiGraph()
     for a in s['inv']:
