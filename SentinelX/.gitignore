@@ -1,0 +1,23 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local runtime files
+*.log
+.DS_Store
+Thumbs.db
