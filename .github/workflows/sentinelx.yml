@@ -1,0 +1,64 @@
+name: SentinelX
+
+on:
+  pull_request:
+    paths: ['SentinelX/**', '.github/workflows/sentinelx.yml']
+  push:
+    branches: [main]
+    paths: ['SentinelX/**', '.github/workflows/sentinelx.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinelx-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SENTINEL_IMAGE: sentinelx-app:${{ github.sha }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: SentinelX
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the dashboard and inference service
+        run: docker build --tag "$SENTINEL_IMAGE" .
+      - name: Start an isolated stack with fictional data
+        run: |
+          python3 deploy/setup.py --domain localhost --dataset datasets/sample.csv --private-dir "$RUNNER_TEMP/private"
+          docker compose -p sentinelx-ci --env-file "$RUNNER_TEMP/private/deploy.env" -f deploy/compose.yaml up -d --wait --wait-timeout 240
+      - name: Check HTTPS, scoring, case storage and restart recovery
+        run: |
+          dc=(docker compose -p sentinelx-ci --env-file "$RUNNER_TEMP/private/deploy.env" -f deploy/compose.yaml)
+          for attempt in {1..30}; do
+            if "${dc[@]}" cp gateway:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/private/ca.crt"; then
+              break
+            fi
+            sleep 2
+          done
+          python3 deploy/verify.py --private-dir "$RUNNER_TEMP/private" --exercise
+          "${dc[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 180 app
+          python3 deploy/verify.py --private-dir "$RUNNER_TEMP/private" --persisted
+      - name: Stop the disposable test stack
+        if: always()
+        run: |
+          if test -s "$RUNNER_TEMP/private/deploy.env"; then
+            docker compose -p sentinelx-ci --env-file "$RUNNER_TEMP/private/deploy.env" -f deploy/compose.yaml down -v
+          fi
+      - name: Activate the tested image on the configured VM
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.SENTINELX_DEPLOY_ENABLED == 'true'
+        working-directory: .
+        env:
+          VM_HOST: ${{ secrets.SENTINELX_VM_HOST }}
+          VM_USER: ${{ secrets.SENTINELX_VM_USER }}
+          VM_SSH_KEY: ${{ secrets.SENTINELX_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.SENTINELX_KNOWN_HOSTS }}
+        run: bash SentinelX/deploy/publish.sh

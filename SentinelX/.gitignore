@@ -24,7 +24,7 @@ runtime/
 .DS_Store
 Thumbs.db
 
-# Private data and access credentials
+# Private data, deployment settings and access credentials
 /Fraud_detection.csv
 *.key
 *.env
@@ -32,3 +32,5 @@ Thumbs.db
 *.db-wal
 *.db-shm
 *.sqlite*
+/private/
+/deploy/private/

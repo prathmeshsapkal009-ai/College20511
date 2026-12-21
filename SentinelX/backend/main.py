@@ -81,6 +81,14 @@ def versions():
     return [dict(name=ml.MODEL["name"], version=ml.MODEL["version"])]
 
 
+@app.get("/api/dataset")
+def dataset_summary():
+    return store.query(
+        """SELECT count(*) total, coalesce(sum(label),0) fraud, count(DISTINCT customer) customers,
+        min(ts) first, max(ts) last FROM payments WHERE source='history'"""
+    )[0]
+
+
 @app.get("/api/drift")
 @app.post("/api/drift/analyze")
 def drift(source: Source = "history"):

@@ -1,6 +1,10 @@
 # SentinelX · Fraud operations
 
-A local investigation workspace for the supplied **Fraud_detection.csv**. The dashboard reads scores, cases, connections and explanations from FastAPI. The API runs a single ordered Kafka consumer, a calibrated XGBoost model and a SQLite review store. Prometheus collects metrics and Grafana displays them.
+The dashboard reads scores, cases, connections and explanations from FastAPI. The API runs a single ordered Kafka consumer, a calibrated XGBoost model and a SQLite review store. Prometheus collects metrics and Grafana displays them.
+
+## Deploy from GitHub
+
+Follow the [single-server deployment guide](deploy/README.md) to set up HTTPS, analyst login, persistent storage and GitHub Actions. The workflow checks the stack with fictional payments. Deployment stays disabled until a server and SSH credentials are configured and `SENTINELX_DEPLOY_ENABLED` is set to `true`. The Docker build needs neither the CSV nor private keys.
 
 **Choose a dataset before starting.** Place your authorized `Fraud_detection.csv` beside `start.py`. This public repository excludes the original 50,000 payments and screenshots of individual records.
 
@@ -177,4 +181,4 @@ $env:TEST_KAFKA = "1"
 
 The learning check exercises authorization, case persistence and CUDA candidate training with temporary data. The Kafka checks require the local broker. They use unique temporary topics and isolated databases. Omit `TEST_KAFKA` for UI checks without a broker. The UI suite exercises five viewport widths, case notes, related entities, search, CSV preview, scenarios, replay and notifications.
 
-**Local prototype only.** Only training case operations require an operator key. The rest of the dashboard API is unauthenticated, the broker is single-node and local records are stored unencrypted. Use authorized demonstration data on localhost. The optional Supabase schema is separate from this SQLite workflow. There is no automatic retraining or external payment action.
+**Local development security.** The Windows launcher protects training cases with an operator key. Keep its other routes on localhost. For remote access use the authenticated deployment above. The broker is single-node and SQLite relies on host security and disk encryption. The optional Supabase schema is separate from this SQLite workflow. There is no automatic retraining or external payment action.

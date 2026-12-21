@@ -1,0 +1,52 @@
+{
+	admin off
+	log default {
+		format filter {
+			fields {
+				request>headers>X-Training-Key delete
+			}
+		}
+	}
+}
+
+https://{$DOMAIN} {
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Cache-Control "private, no-store"
+	}
+	@crossSite {
+		header Sec-Fetch-Site cross-site
+		not method GET HEAD
+	}
+	@foreignOrigin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://" + {http.request.hostport}`
+	@private path /metrics* /docs* /redoc* /openapi.json
+	route {
+		respond @crossSite 403
+		respond @foreignOrigin 403
+		basic_auth {
+			import /etc/caddy/users
+		}
+		request_header -Authorization
+		respond @private 404
+		request_body {
+			max_size 64MB
+		}
+		handle_path /prometheus/* {
+			reverse_proxy prometheus:9090
+		}
+		handle /grafana/* {
+			reverse_proxy grafana:3000
+		}
+		handle {
+			header Content-Security-Policy "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:"
+			reverse_proxy app:8000 {
+				header_up Authorization "Bearer {http.request.header.X-Training-Key}"
+				header_up -X-Training-Key
+			}
+		}
+	}
+}

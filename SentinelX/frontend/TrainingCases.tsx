@@ -26,7 +26,13 @@ async function request(path: string, key: string, body?: object) {
     method: body ? 'POST' : 'GET',
     cache: 'no-store',
     redirect: 'error',
-    headers: { Authorization: 'Bearer ' + key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: {
+      // The HTTPS gateway uses Authorization for the dashboard login.
+      ...(import.meta.env.VITE_GATEWAY === 'true'
+        ? { 'X-Training-Key': key }
+        : { Authorization: 'Bearer ' + key }),
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   })
   if (response.status === 401) throw new Error('Invalid training key. Check your private key file.')
@@ -127,7 +133,10 @@ export function TrainingCases({ open }: { open: (id: string) => void }) {
           </p>
         )}
         <p>
-          Use the key in <code>%LOCALAPPDATA%\SentinelX\training.key</code>. The library locks when you
+          Use the key in{' '}
+          <code>{import.meta.env.VITE_GATEWAY === 'true'
+            ? '~/sentinelx/private/settings/training.key'
+            : '%LOCALAPPDATA%\\SentinelX\\training.key'}</code>. The library locks when you
           leave this page or ten minutes after loading the list.
         </p>
       </section>

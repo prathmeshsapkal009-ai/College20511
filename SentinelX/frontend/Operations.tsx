@@ -15,6 +15,8 @@ import { ScoringDag } from './ScoringDag'
 import Papa from 'papaparse'
 import { api, fmt, Health, money, pct, save, Summary, useData } from './api'
 
+const gateway = import.meta.env.VITE_GATEWAY === 'true'
+
 type Metrics = {
   tp: number
   tn: number
@@ -178,13 +180,18 @@ export function Monitoring({ h, s }: { h: Health; s: Summary }) {
         <div className="line wrap">
           <a
             className="button"
-            href="http://127.0.0.1:3000/d/sentinelx"
+            href={gateway ? '/grafana/d/sentinelx' : 'http://127.0.0.1:3000/d/sentinelx'}
             target="_blank"
             rel="noreferrer"
           >
             Grafana <ArrowUpRight />
           </a>
-          <a className="button" href="http://127.0.0.1:9090/alerts" target="_blank" rel="noreferrer">
+          <a
+            className="button"
+            href={gateway ? '/prometheus/alerts' : 'http://127.0.0.1:9090/alerts'}
+            target="_blank"
+            rel="noreferrer"
+          >
             Prometheus alerts <ArrowUpRight />
           </a>
           <small className="push">
@@ -243,6 +250,13 @@ export function Monitoring({ h, s }: { h: Health; s: Summary }) {
 type DatasetProps = { h: Health; play: (rate: number) => void }
 export function DataTools({ h, play }: DatasetProps) {
   const stream = h.stream
+  const { data: dataset, error } = useData<{
+    total: number
+    fraud: number
+    customers: number
+    first: string | null
+    last: string | null
+  }>('dataset')
   const [rate, setRate] = useState(stream.rate),
     [scenario, set] = useState('Shared phone'),
     [count, size] = useState(200),
@@ -301,14 +315,15 @@ export function DataTools({ h, play }: DatasetProps) {
         <div className="line">
           <Database />
           <h2>Fraud_detection.csv</h2>
-          <span className="tag good push">Scored</span>
+          {dataset && <span className="tag good push">Scored</span>}
         </div>
+        {error && <p role="alert">Dataset summary unavailable</p>}
         <div className="numbers">
           {[
-            ['Transactions', '50,000'],
-            ['Fraud labels', '1,000 · 2%'],
-            ['Customers', '1,000'],
-            ['Date range', 'Jan – Mar 2025'],
+            ['Transactions', dataset ? fmt(dataset.total) : '—'],
+            ['Fraud labels', dataset?.total ? fmt(dataset.fraud) + ' · ' + pct(dataset.fraud / dataset.total) : '—'],
+            ['Customers', dataset ? fmt(dataset.customers) : '—'],
+            ['Date range', dataset?.first && dataset.last ? dataset.first.slice(0, 10) + ' – ' + dataset.last.slice(0, 10) : '—'],
           ].map(([k, v]) => (
             <div key={k}>
               <small>{k}</small>
@@ -317,7 +332,7 @@ export function DataTools({ h, play }: DatasetProps) {
           ))}
         </div>
         <p>
-          38 source columns · INR · Indian Standard Time. Earlier payments supply device, recipient and
+          INR · Indian Standard Time. Earlier payments supply device, recipient and
           spending history. Labels are reserved for model development and evaluation.
         </p>
       </section>
