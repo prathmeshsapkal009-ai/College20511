@@ -1,0 +1,28 @@
+groups:
+  - name: sentinelx
+    rules:
+      - alert: SentinelApiDown
+        expr: up{job="sentinelx"} == 0
+        for: 30s
+        annotations:
+          summary: SentinelX metrics endpoint is unreachable.
+      - alert: KafkaDisconnected
+        expr: sentinel_kafka_connected == 0
+        for: 1m
+        annotations:
+          summary: Consumer has lost its partition assignment.
+      - alert: DeliveryBacklog
+        expr: sentinel_outbox > 0
+        for: 1m
+        annotations:
+          summary: Kafka output is waiting for delivery.
+      - alert: ReviewBacklog
+        expr: sum(sentinel_pending{source="live"}) > 100
+        for: 5m
+        annotations:
+          summary: More than 100 live payments need human review.
+      - alert: AmountDistributionChanged
+        expr: sentinel_amount_ks > 0.15
+        for: 2m
+        annotations:
+          summary: Check the amount distribution for {{ $labels.source }}.

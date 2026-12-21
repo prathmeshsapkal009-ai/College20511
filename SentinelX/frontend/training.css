@@ -1,0 +1,71 @@
+.library-login {
+  width: min(100%, 560px);
+  margin: 5vh auto 0;
+}
+.library-login code {
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.library-login input,
+.case-library input,
+.case-library select,
+.case-library textarea {
+  background: var(--bg);
+  width: 100%;
+  min-width: 0;
+}
+.library-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(290px, 1fr);
+  gap: 22px;
+  margin-top: 20px;
+}
+.case-library button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--green);
+}
+.library-row {
+  width: 100%;
+  justify-content: space-between;
+  white-space: normal;
+  text-align: left;
+  padding: 14px;
+  gap: 14px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+}
+.library-row div,
+.verification {
+  overflow-wrap: anywhere;
+}
+.library-row div + div {
+  text-align: right;
+}
+.library-row small {
+  display: block;
+  margin-top: 5px;
+}
+.case-library .nominate input {
+  width: auto;
+  min-width: 100px;
+  flex: 1;
+  font-size: 12px;
+}
+.nominate {
+  margin-bottom: 10px;
+}
+.verification {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 15px;
+  align-self: start;
+}
+@media (max-width: 760px) {
+  .library-body {
+    grid-template-columns: 100%;
+  }
+  .library-body > div:first-child {
+    max-height: 320px;
+    overflow: auto;
+  }
+}

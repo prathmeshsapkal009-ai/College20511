@@ -11,6 +11,7 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 
 # Frontend dependencies and build output
 node_modules/
@@ -19,5 +20,15 @@ dist/
 
 # Local runtime files
 *.log
+runtime/
 .DS_Store
 Thumbs.db
+
+# Private data and access credentials
+/Fraud_detection.csv
+*.key
+*.env
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*

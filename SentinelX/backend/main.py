@@ -1,117 +1,384 @@
-"""Optional localhost service for the bundled synthetic data only."""
-import json,os,time
-from pathlib import Path
-import networkx as nx
-from scipy.stats import ks_2samp
-from fastapi import FastAPI,HTTPException,Query,Response
+"""Local SentinelX API. Start with one worker for ordered streaming state."""
+
+import json
+import threading
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+from typing import Literal
+
+import numpy as np
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel,Field
-from prometheus_client import Counter,Gauge,Histogram,generate_latest,CONTENT_TYPE_LATEST
-import httpx
-app=FastAPI(title='SentinelX synthetic sandbox')
-app.add_middleware(CORSMiddleware,allow_origins=['http://localhost:5173','http://127.0.0.1:5173'],allow_methods=['GET','POST'],allow_headers=['Content-Type'])
-folder=Path(__file__).resolve().parents[1]/'models'
-model=json.loads((folder/'forest.json').read_text())
-sh=json.loads((folder/'shap.json').read_text())
-requests=Counter('api_requests_total','Requests')
-latency=Histogram('api_request_duration_seconds','Time per request')
-processed=Counter('transactions_processed_total','Scored records')
-alerts=Counter('fraud_alerts_total','Alerts')
-distance=Gauge('data_drift_score','Most recent amount KS')
-@app.middleware('http')
-async def timing(request,call_next):
- requests.inc()
- with latency.time():return await call_next(request)
-@app.get('/metrics')
-def metrics():return Response(generate_latest(),media_type=CONTENT_TYPE_LATEST)
-@app.get('/api/health')
-def health():return {'mode':'synthetic','version':'RF 1.0'}
-class Input(BaseModel):
- amount:float=Field(ge=0,allow_inf_nan=False)
- step:int=Field(ge=0)
- category:str=Field(max_length=80)
- customer:str=Field(max_length=80)
- merchant:str=Field(max_length=80)
-history={}
-records=[]
-graph=nx.Graph()
-@app.post('/api/predict')
-def predict(t:Input):
- past=[x for x in history.get(t.customer,[]) if x.step<t.step]
- recent=[x.amount for x in past if x.step>=t.step-7]
- v=[t.amount,t.step,len(recent),t.amount*len(recent)/sum(recent) if sum(recent) else 1,int(all(x.merchant!=t.merchant for x in past))]+[int(t.category==k) for k in model['cats']]
- r=0
- for tree in model['trees']:
-  i=0
-  while tree[i][0]>=0:
-   f,z,l,h,_=tree[i]
-   i=l if v[f]<=z else h
-  r+=tree[i][4]*100/len(model['trees'])
- processed.inc()
- if r>=model['threshold']:alerts.inc()
- return dict(score=r,suspicious=r>=model['threshold'],features=v)
-for i,(d,c,_,_,_,m,_,k,v,y) in enumerate(model['rows']):
- t=Input(amount=v,step=d,category=k,customer=c,merchant=m)
- key=f'TX-{100001+i}'
- records.append(dict(id=key,**t.model_dump(),**predict(t),label=y))
- history.setdefault(c,[]).append(t)
- graph.add_edges_from([(c,key),(key,m)])
-def get(key):
- if key not in graph or not key.startswith('TX-'):raise HTTPException(404,'Unknown transaction')
- return records[int(key[3:])-100001]
-@app.post('/api/predict/batch')
-def batch(rows:list[Input]):
- if len(rows)>1000:raise HTTPException(413,'Max 1000')
- return [predict(t) for t in rows]
-@app.get('/api/transactions')
-def transactions(offset:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=500)):return records[offset:offset+limit]
-@app.get('/api/alerts')
-def flagged(offset:int=Query(0,ge=0)):return [r for r in reversed(records) if r['suspicious']][offset:offset+50]
-@app.get('/api/dashboard/summary')
-def summary():return dict(total=len(records),alerts=sum(x['suspicious'] for x in records))
-app.get('/api/transactions/{key}')(get)
-app.get('/api/investigate/{key}')(get)
-@app.get('/api/investigate/{key}/graph')
-def links(key:str):
- get(key)
- return list(nx.ego_graph(graph,key,radius=2).edges())
-@app.get('/api/investigate/{key}/timeline')
-def timeline(key:str):
- t=get(key)
- return [x for x in records if x['merchant']==t['merchant'] or x['customer']==t['customer']]
-@app.get('/api/explain/{key}')
-def explain(key:str):
- get(key)
- return dict(base=sh['base'],shap_points=sh['values'][int(key[3:])-100001])
-@app.get('/api/drift')
-@app.post('/api/drift/analyze')
-def drift(split:int=Query(120,ge=1,le=179)):
- a,b=([x['amount'] for x in records if (x['step']<split)==v] for v in [True,False])
- result=ks_2samp(a,b)
- distance.set(result.statistic)
- return dict(split=split,statistic=float(result.statistic),p_value=float(result.pvalue))
-@app.get('/api/models/metrics')
-def performance():
- from sklearn.metrics import classification_report,average_precision_score,roc_auc_score
- data=records[model['b']:]
- y=[t['label'] for t in data]
- s=[t['score'] for t in data]
- return dict(report=classification_report(y,[int(x['suspicious']) for x in data],output_dict=True),average_precision=average_precision_score(y,s),roc_auc=roc_auc_score(y,s))
-@app.get('/api/models/versions')
-def versions():return [health()]
-class Question(BaseModel):
- key:str
- topic:str=Field(pattern='^(summary|drivers|history|drift)$')
-@app.post('/api/assistant/chat')
-def assistant(q:Question):
- t=get(q.key)
- token=os.getenv('GEMINI_API_KEY')
- name=os.getenv('GEMINI_MODEL')
- if not token or not name:raise HTTPException(503,'Gemini not configured')
- evidence=dict(topic=q.topic,amount=t['amount'],category=t['category'],score=t['score'],history7=t['features'][2],ratio=t['features'][3],newMerchant=t['features'][4],drift=drift(120),contributions=dict(zip(['amount','step','count7','ratio','newMerchant']+model['cats'],explain(q.key)['shap_points'])))
- prompt='Summarize synthetic evidence for an investigator. Address the topic in 100 words. Include limits and next checks. No guilt, payment decisions or probability claims. Contributions in score points. '+json.dumps(evidence)
- try:
-  response=httpx.post(f'https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent',headers={'x-goog-api-key':token},json={'contents':[{'parts':[{'text':prompt}]}]},timeout=25)
-  response.raise_for_status()
-  return {'answer':response.json()['candidates'][0]['content']['parts'][0]['text']}
- except Exception:raise HTTPException(502,'Assistant unavailable')
+from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import BaseModel, Field
+
+from backend import learning
+from backend import pipeline as ml
+from backend.entities import connected
+from backend.assistant import Question, Reply, configured, respond
+from backend.store import FIELDS, TOPIC, Store
+from backend.stream import Stream, monitor
+from ml_engine.features import ROOT, History, Key, Payment, encode
+
+Source = Literal["history", "live", "replay"]
+Route = Literal["All", "Review", "High risk", "Routine"]
+PENDING = "status IN ('Pending','Investigating')"
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global store, stream
+    store = Store()
+    stream = Stream(store)
+    monitor_thread = threading.Thread(target=monitor, args=(store, stream.stop), daemon=True)
+    monitor_thread.start()
+    stream.worker.start()
+    try:
+        yield
+    finally:
+        stream.stop.set()
+        stream.worker.join(10)
+        monitor_thread.join(3)
+        if not stream.worker.is_alive():
+            store.db.close()
+
+
+app = FastAPI(title="SentinelX · Fraud operations", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/api/health")
+def health():
+    return dict(
+        model=ml.MODEL["version"],
+        stream=stream.status(),
+        revision=store.revision,
+        latest=dict(store.latest_review),
+        drift=dict(store.drift),
+        floor=ml.FLOOR,
+        high=ml.HIGH,
+    )
+
+
+@app.get("/api/models/metrics")
+def model():
+    return {**ml.MODEL, "active_floor": ml.FLOOR, "active_high": ml.HIGH}
+
+
+@app.get("/api/models/versions")
+def versions():
+    return [dict(name=ml.MODEL["name"], version=ml.MODEL["version"])]
+
+
+@app.get("/api/drift")
+@app.post("/api/drift/analyze")
+def drift(source: Source = "history"):
+    return store.drift[source]
+
+
+def period(source, days):
+    end = store.query("SELECT max(ts) ts FROM payments WHERE source=?", (source,))[0]["ts"]
+    if not end:
+        return "", "", ""
+    last = date.fromisoformat(end[:10])
+    first = last - timedelta(days=days - 1)
+    return str(first), str(last), str(first - timedelta(days=days))
+
+
+@app.get("/api/dashboard/summary")
+def summary(source: Source = "history", days: int = Query(30, ge=1, le=365)):
+    start, end, previous = period(source, days)
+    daily = store.query(
+        f"""SELECT substr(ts,1,10) day,count(*) total,sum(amount) amount,
+        sum(route='High risk') high,sum(route='Review') review,sum(route!='Routine') flagged,
+        sum({PENDING}) pending FROM payments WHERE source=? AND ts>=? GROUP BY day ORDER BY day""",
+        (source, previous),
+    )
+    hourly = []
+    if source != "history" and len(daily) <= 2:
+        hourly = store.query(
+            f"""SELECT substr(ts,1,13)||':00' day,count(*) total,sum(amount) amount,
+            sum(route='High risk') high,sum(route='Review') review,sum(route!='Routine') flagged,
+            sum({PENDING}) pending FROM payments WHERE source=? AND ts>=? GROUP BY day ORDER BY day""",
+            (source, start),
+        )
+    channels = store.query(
+        """SELECT channel, count(*) total,sum(route!='Routine') flagged
+        FROM payments WHERE source=? AND ts>=? GROUP BY channel ORDER BY total DESC""",
+        (source, start),
+    )
+    totals = store.query(
+        f"""SELECT count(*) total,coalesce(sum({PENDING}),0) pending,
+        min(ts) first,max(ts) last FROM payments WHERE source=?""",
+        (source,),
+    )[0]
+    latest = store.query(
+        f"""SELECT {FIELDS} FROM payments WHERE source=? AND ts>=?
+        AND route!='Routine' ORDER BY ts DESC LIMIT 6""",
+        (source, start),
+    )
+    return dict(
+        start=start,
+        end=end,
+        channels=channels,
+        totals=totals,
+        alerts=latest,
+        hourly=hourly,
+        daily=[r for r in daily if r["day"] >= start],
+        previous=[r for r in daily if r["day"] < start],
+        drift=store.drift[source],
+        revision=store.revision,
+    )
+
+
+@app.get("/api/transactions")
+def transactions(
+    source: Source = "history",
+    q: str = Query("", max_length=80),
+    route: Route = "All",
+    status: Literal["All", "Open", "Closed", "Flagged"] = "All",
+    sort: Literal["Newest", "Risk", "Amount"] = "Newest",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(14, ge=1, le=500),
+    days: int = Query(0, ge=0, le=365),
+):
+    clauses, args = ["source=?"], [source]
+    if days:
+        clauses.append("ts>=?")
+        args.append(period(source, days)[0])
+    if route != "All":
+        clauses.append("route=?")
+        args.append(route)
+    if status != "All":
+        clauses.append(
+            {
+                "Open": PENDING,
+                "Closed": "status IN ('Legitimate','Suspicious')",
+                "Flagged": "route!='Routine'",
+            }[status]
+        )
+    if q.strip():
+        clauses.append(
+            "instr(lower(id||' '||customer||' '||account||' '||recipient||' '||device||' '||category||' '||channel),?)>0"
+        )
+        args.append(q.strip().lower())
+    where = " WHERE " + " AND ".join(clauses)
+    order = {"Newest": "ts", "Risk": "probability", "Amount": "amount"}[sort]
+    count = store.query("SELECT count(*) n FROM payments" + where, args)[0]["n"]
+    rows = store.query(
+        f"SELECT {FIELDS} FROM payments" + where + f" ORDER BY {order} DESC, id LIMIT ? OFFSET ?",
+        [*args, limit, offset],
+    )
+    return dict(total=count, rows=rows)
+
+
+@app.get("/api/alerts")
+def alerts(source: Source = "history"):
+    return transactions(source, "", "All", "Flagged", "Newest", 0, 50, 0)["rows"]
+
+
+def lookup(source, key):
+    rows = store.query("SELECT * FROM payments WHERE source=? AND id=?", (source, key))
+    if not rows:
+        raise HTTPException(404, "Unknown transaction")
+    return rows[0]
+
+
+@app.get("/api/transactions/{key}")
+@app.get("/api/investigate/{key}")
+def detail(key: str, source: Source = "history"):
+    row = lookup(source, key)
+    row.pop("label")
+    row["payment"] = json.loads(row.pop("payload"))
+    row["explanation"] = explain_vector(row)
+    row["notes"] = store.query(
+        "SELECT * FROM notes WHERE source=? AND id=? ORDER BY rowid DESC", (source, key)
+    )
+    return row
+
+
+def explain_vector(row):
+    vector = row.pop("vector")
+    return ml.explain(np.frombuffer(vector, np.float32), version=row["model"])
+
+
+@app.get("/api/explain/{key}")
+def explain(key: str, source: Source = "history"):
+    answer = explain_vector(lookup(source, key))
+    if answer is None:
+        raise HTTPException(409, "Archived model required")
+    return answer
+
+
+@app.get("/api/investigate/{key}/graph")
+def graph(key: str, source: Source = "history"):
+    row = lookup(source, key)
+    entities = []
+    for kind in ("customer", "account", "device", "recipient"):
+        args = (source, row[kind], row["ts"], key)
+        where = f" FROM payments WHERE source=? AND {kind}=? AND ts<=? AND id!=?"
+        summary = store.query(
+            "SELECT count(*) total,count(distinct customer) customers,"
+            + "coalesce(sum(route!='Routine'),0) flagged"
+            + where,
+            args,
+        )[0]
+        related = store.query(f"SELECT {FIELDS}" + where + " ORDER BY ts DESC LIMIT 10", args)
+        entities.append(dict(kind=kind, name=row[kind], rows=related, **summary))
+    return entities
+
+
+@app.get("/api/investigate/{key}/entities")
+def entities(key: Key, source: Source = "history"):
+    result = connected(store, source, key)
+    if result is None:
+        raise HTTPException(404, "No payment with this ID in the selected source.")
+    return result
+
+
+@app.get("/api/training/cases", dependencies=[Depends(learning.require_operator)])
+def training_cases(
+    response: Response, status: learning.Status = "Pending", offset: int = Query(0, ge=0)
+):
+    response.headers["Cache-Control"] = "no-store"
+    return learning.listing(store, status, offset)
+
+
+@app.post("/api/training/cases/{key}/save", dependencies=[Depends(learning.require_operator)])
+def nominate_case(key: Key):
+    return learning.nominate(store, key)
+
+
+@app.post("/api/training/cases/{key}/decision", dependencies=[Depends(learning.require_operator)])
+def verify_case(key: Key, verdict: learning.Verdict):
+    return learning.decide(store, key, verdict)
+
+
+@app.get("/api/investigate/{key}/timeline")
+def timeline(key: str, source: Source = "history"):
+    return graph(key, source)[0]["rows"]
+
+
+class Decision(BaseModel):
+    outcome: Literal["Investigating", "Legitimate", "Suspicious"]
+    remarks: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    owner: str = Field(min_length=1, max_length=80, pattern=r"\S")
+
+
+@app.post("/api/feedback/{key}")
+def feedback(key: str, decision: Decision, source: Source = "history"):
+    if not store.feedback(source, key, decision):
+        raise HTTPException(404, "Unknown transaction")
+    store.refresh_metrics(source)
+    return dict(status=decision.outcome)
+
+
+class Replay(BaseModel):
+    playing: bool
+    rate: int = Field(default=5, ge=1, le=20)
+
+
+@app.post("/api/replay")
+def control(command: Replay):
+    if command.playing and not stream.ready:
+        raise HTTPException(503, "Kafka is not connected")
+    stream.rate = command.rate
+    stream.play.set() if command.playing else stream.play.clear()
+    return stream.status()
+
+
+@app.post("/api/stream", status_code=202)
+def publish(p: Payment):
+    if not stream.ready:
+        raise HTTPException(503, "Kafka is not connected")
+    try:
+        stream.send(TOPIC + "transactions", p.transaction_id, p.model_dump_json())
+    except Exception as exc:
+        raise HTTPException(503, "Kafka delivery unconfirmed") from exc
+    return dict(queued=p.transaction_id)
+
+
+@app.post("/api/predict")
+def preview(p: Payment):
+    with store.lock:
+        try:
+            x = encode(store.histories["live"].features(p), ml.MODEL["columns"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    prob = float(ml.predict([x])[0])
+    return dict(id=p.transaction_id, probability=prob, route=ml.route(prob), explanation=ml.explain(x))
+
+
+@app.post("/api/predict/batch")
+def batch(rows: list[Payment]):
+    if not 1 <= len(rows) <= 50000:
+        raise HTTPException(422, "Choose 1–50,000 payments")
+    if len({p.transaction_id for p in rows}) != len(rows):
+        raise HTTPException(422, "Duplicate transaction IDs")
+    h = History()
+    rows.sort(key=lambda p: p.timestamp_ist)
+    matrix = []
+    for p in rows:
+        matrix.append(encode(h.features(p), ml.MODEL["columns"]))
+        h.observe(p)
+    probs = ml.predict(matrix)
+    return [
+        dict(id=p.transaction_id, probability=float(v), route=ml.route(v)) for p, v in zip(rows, probs)
+    ]
+
+
+@app.post("/api/simulator/run")
+def simulate(
+    scenario: Literal["Seasonal", "Shared phone"],
+    count: int = Query(200, ge=10, le=1000),
+    increase: int = Query(60, ge=10, le=300),
+):
+    rows = store.query(
+        "SELECT payload FROM payments WHERE source='history' ORDER BY ts DESC LIMIT ?", (count,)
+    )
+    original = [Payment.model_validate_json(row["payload"]) for row in reversed(rows)]
+    altered = []
+    for i, p in enumerate(original):
+        changes = {}
+        if scenario == "Seasonal":
+            changes = dict(amount_inr=p.amount_inr * (1 + increase / 100))
+        elif i % 5 == 0:
+            changes = dict(
+                device_type="Android", device_id="DemoPhone", channel="UPI App", payment_type="UPI"
+            )
+        altered.append(p.model_copy(update=changes))
+
+    def stats(events):
+        results = batch(events)
+        return dict(
+            flagged=sum(r["route"] != "Routine" for r in results),
+            amount=sum(p.amount_inr for p in events),
+            total=len(events),
+        )
+
+    return dict(baseline=stats(original), simulated=stats(altered))
+
+
+@app.get("/api/assistant/status")
+def assistant_status():
+    return {"configured": configured(), "schema_version": "sentinelx.cdm.v1"}
+
+
+@app.post("/api/assistant/chat", response_model=Reply, response_model_exclude_none=True)
+def assistant(q: Question):
+    return respond(q, store, detail, graph)
+
+
+if (ROOT / "frontend/dist/index.html").exists():
+    app.mount("/", StaticFiles(directory=ROOT / "frontend/dist", html=True), name="dashboard")

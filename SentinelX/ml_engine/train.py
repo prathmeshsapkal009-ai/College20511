@@ -1,39 +1,217 @@
-import numpy as np, pandas as pd, json
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import *
-rng=np.random.default_rng(14)
-cats=['transportation','food','health','shopping','travel','services','entertainment']
-rows=[]
-for day in range(180):
- for i in range(int(61+12*np.sin(day*.4)+rng.integers(0,28))):
-  c=int(rng.integers(320))
-  f=rng.random()<.046
-  k=int(rng.integers(7))
-  m=int(rng.integers(8)) if f or rng.random()<.32 else c%8
-  amt=rng.lognormal(3.4+k*.11+(day>=120)*.22+f*2.25,.72)
-  rows.append([day,'C%04d'%c,c%7,'U','000','M%03d'%(10*k+m),'000',cats[k],round(amt,2),int(f)])
-df=pd.DataFrame(rows,columns='step customer age gender zipcodeOri merchant zipMerchant category amount fraud'.split())
-df.tail(300).to_csv('datasets/sample.csv',index=False)
-def features(df):
- hist={}
- out=[]
- for d,g in df.groupby('step'):
-  for t in g.itertuples():
-   h=hist.setdefault(t.customer,[])
-   a=[x for x in h if x.step>=d-7]
-   out.append([t.amount,d,len(a),t.amount/np.mean([x.amount for x in a]) if a else 1,int(all(x.merchant!=t.merchant for x in h))]+[int(t.category==k) for k in cats])
-  for t in g.itertuples():hist[t.customer].append(t)
- return np.array(out)
-X=features(df)
-y=df.fraud
-a,b=[sum(df.step<v) for v in [100,120]]
-rf=RandomForestClassifier(n_estimators=32,max_depth=7,min_samples_leaf=5,class_weight='balanced',random_state=17).fit(X[:a],y[:a])
-s=rf.predict_proba(X[a:b])[:,1]
-threshold=int(max(range(20,96),key=lambda k:f1_score(y[a:b],s>=k/100)))
-def tree(t):
- return [[int(f),round(v,8),int(l),int(r),round(p[0,1]/p.sum(),8)] for f,v,l,r,p in zip(t.feature,t.threshold,t.children_left,t.children_right,t.value)]
-json.dump(dict(cats=cats,rows=rows,a=a,b=b,threshold=threshold,trees=[tree(t.tree_) for t in rf.estimators_],importance=rf.feature_importances_.tolist()),open('models/forest.json','w'))
-print(a,b,threshold,classification_report(y[b:],rf.predict_proba(X[b:])[:,1]>=threshold/100))
-import shap
-vals=shap.TreeExplainer(rf)(X)
-json.dump(dict(base=float(vals.base_values[0,1]),values=np.round(vals.values[:,:,1]*100,3).tolist()),open('models/shap.json','w'))
+"""Run from the project root with python -m ml_engine.train."""
+
+import argparse
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import xgboost as xgb
+from scipy.special import expit
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    average_precision_score,
+    brier_score_loss,
+    confusion_matrix,
+    precision_recall_curve,
+    roc_auc_score,
+)
+
+from ml_engine.features import ROOT, History, dataset, encode
+
+
+def metrics(y, prob, threshold):
+    tn, fp, fn, tp = map(int, confusion_matrix(y, prob >= threshold, labels=[0, 1]).ravel())
+    return {
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "recall": tp / max(1, tp + fn),
+        "precision": tp / max(1, tp + fp),
+        "f1": 2 * tp / max(1, 2 * tp + fp + fn),
+    }
+
+
+def training_backend(model, requested):
+    """Verify the running booster, since XGBoost can fall back to CPU when no GPU is visible."""
+    config = json.loads(model.get_booster().save_config())["learner"]
+    device = config["generic_param"]["device"]
+    trainer = config["gradient_booster"]["gbtree_train_param"]
+    updater = trainer["updater"]
+    if requested == "cuda" and (device.split(":")[0] != "cuda" or "grow_gpu_hist" not in updater):
+        raise RuntimeError(
+            f"CUDA training requested but XGBoost used {device} ({updater}). "
+            "Check the NVIDIA driver and CUDA-enabled XGBoost installation. "
+            "To train on CPU explicitly, pass --device cpu."
+        )
+    return {"device": device, "updater": updater, "tree_method": trainer["tree_method"]}
+
+
+def save_model(model, report, out):
+    """Stage both files before replacing them. Keep the previous booster for older Kafka cases."""
+    out.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out) as staging:
+        tmp = Path(staging)
+        booster = tmp / "xgboost.ubj"
+        model.get_booster().save_model(booster)
+        report["version"] = hashlib.sha256(booster.read_bytes()).hexdigest()[:10]
+        metadata = tmp / "model.json"
+        metadata.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if (out / booster.name).exists() and (out / metadata.name).exists():
+            version = hashlib.sha256((out / booster.name).read_bytes()).hexdigest()[:10]
+            if version != report["version"]:
+                previous = json.loads((out / metadata.name).read_text(encoding="utf-8"))
+                if previous["version"] != version:
+                    raise RuntimeError(
+                        "Existing booster and metadata do not match. No model was replaced."
+                    )
+                archive = out / "archive" / version
+                archive.mkdir(exist_ok=True, parents=True)
+                for name in (booster.name, metadata.name):
+                    shutil.copy2(out / name, archive / name)
+        booster.replace(out / booster.name)
+        metadata.replace(out / metadata.name)
+
+
+def classifier(depth, weight, rounds, device):
+    return xgb.XGBClassifier(
+        n_estimators=rounds,
+        max_depth=depth,
+        learning_rate=0.06,
+        subsample=0.85,
+        colsample_bytree=0.85,
+        reg_lambda=4,
+        min_child_weight=4,
+        scale_pos_weight=weight,
+        tree_method="hist",
+        device=device,
+        random_state=14,
+        n_jobs=3,
+    )
+
+
+def train(device="cuda", out=ROOT / "models"):
+    if device not in ("cuda", "cpu"):
+        raise ValueError("Choose cuda or cpu")
+    if device == "cuda" and not xgb.build_info().get("USE_CUDA"):
+        raise RuntimeError(
+            "This XGBoost build lacks CUDA support. Install a CUDA build or pass --device cpu."
+        )
+    hist = History()
+    data, labels, dates = [], [], []
+    for p, y in dataset():
+        data.append(hist.features(p))
+        hist.observe(p)
+        labels.append(y)
+        dates.append(p.timestamp_ist.strftime("%Y-%m-%d"))
+    dates = np.array(dates)
+    fit = dates < "2025-02-01"
+    calibration = (dates >= "2025-02-01") & (dates < "2025-02-15")
+    valid = (dates >= "2025-02-15") & (dates < "2025-03-01")
+    test = dates >= "2025-03-01"
+    columns = sorted({k for row in data[: int(fit.sum())] for k in encode(row)})
+    X = np.stack([encode(row, columns) for row in data])
+    y = np.asarray(labels)
+    candidates = []
+    for depth, weight, rounds in [(3, 1, 140), (4, 5, 140), (5, 10, 100), (3, 3, 230)]:
+        model = classifier(depth, weight, rounds, device)
+        model.fit(X[fit], y[fit])
+        backend = training_backend(model, device)
+        print(
+            f"Fit {rounds} trees at depth {depth} on {backend['device']} using {backend['updater']}",
+            flush=True,
+        )
+        # Validation, calibration and serving all consume host NumPy arrays.
+        model.set_params(device="cpu")
+        score = model.predict(X[valid], output_margin=True)
+        ap = float(average_precision_score(y[valid], score))
+        candidates.append((ap, model, backend))
+    _, chosen, backend = max(candidates, key=lambda c: c[0])
+    raw = chosen.predict(X, output_margin=True).astype(float)
+    # scikit-learn 1.10 renamed the inverse regularization parameter C to alpha = 1 / C.
+    regularization = {"alpha": 0.1} if "alpha" in LogisticRegression().get_params() else {"C": 10}
+    platt = LogisticRegression(**regularization).fit(raw[calibration, None], y[calibration])
+    scale, offset = float(platt.coef_[0, 0]), float(platt.intercept_[0])
+    if scale <= 0:
+        raise ValueError("Invalid calibration")
+    prob = expit(scale * raw + offset)
+    prec, rec, thresholds = precision_recall_curve(y[valid], prob[valid])
+    f1 = 2 * prec * rec / np.maximum(prec + rec, 1e-12)
+    high = round(float(thresholds[f1[:-1].argmax()]), 3)
+    floor = min(0.03, high / 2)
+    report = {
+        "name": "XGBoost",
+        "training": {
+            **backend,
+            "xgboost_version": xgb.__version__,
+            "depth": chosen.max_depth,
+            "weight": chosen.scale_pos_weight,
+            "rounds": chosen.n_estimators,
+        },
+        "columns": columns,
+        "scale": scale,
+        "offset": offset,
+        "high": high,
+        "floor": floor,
+        "split": {
+            key: int(mask.sum())
+            for key, mask in zip(
+                ["training", "calibration", "validation", "test"], [fit, calibration, valid, test]
+            )
+        },
+        "validation_ap": [
+            {
+                "depth": m.max_depth,
+                "weight": m.scale_pos_weight,
+                "rounds": m.n_estimators,
+                "average_precision": ap,
+                "device": actual["device"],
+                "updater": actual["updater"],
+            }
+            for ap, m, actual in candidates
+        ],
+        "test": {
+            "average_precision": float(average_precision_score(y[test], prob[test])),
+            "roc_auc": float(roc_auc_score(y[test], prob[test])),
+            "brier": float(brier_score_loss(y[test], prob[test])),
+            "high": metrics(y[test], prob[test], high),
+            "combined": metrics(y[test], prob[test], floor),
+        },
+        "importance": dict(
+            sorted(zip(columns, map(float, chosen.feature_importances_)), key=lambda entry: -entry[1])[
+                :12
+            ]
+        ),
+    }
+    save_model(chosen, report, out)
+    print(json.dumps({k: v for k, v in report.items() if k != "columns"}, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Train and calibrate SentinelX XGBoost models.")
+    parser.add_argument(
+        "--device",
+        choices=("cuda", "cpu"),
+        default="cuda",
+        help="XGBoost training device (default: cuda)",
+    )
+    parser.add_argument(
+        "--include-approved",
+        action="store_true",
+        help="Create an isolated candidate using verified live examples. Requires the training key.",
+    )
+    args = parser.parse_args()
+    if args.include_approved:
+        from getpass import getpass
+
+        from ml_engine.retrain import train_approved
+
+        try:
+            train_approved(getpass("Private training key: "), args.device)
+        except (PermissionError, ValueError) as exc:
+            parser.error(str(exc))
+    else:
+        train(device=args.device)

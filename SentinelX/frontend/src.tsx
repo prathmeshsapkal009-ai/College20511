@@ -1,121 +1,581 @@
-import {api,endpoint} from './api'
-import React,{useState as state,useEffect} from 'react'
-import {createRoot} from 'react-dom/client'
-import {ShieldCheck,LayoutDashboard,ArrowLeftRight,ScanLine,Network,Activity,BrainCircuit,Sparkles,FolderOpen,MessagesSquare,ChartNoAxesCombined,FlaskConical,Database,Settings,Search,PanelLeft,Bell,Sun,Moon,CalendarDays,ArrowUpRight,ArrowRight,TriangleAlert,Download,Wallet,ChevronRight,Play,Pause,RotateCcw,UploadCloud,Plus,Menu} from 'lucide-react'
-import {ResponsiveContainer,AreaChart,Area,XAxis,YAxis,CartesianGrid,Tooltip,PieChart,Pie,Cell} from 'recharts'
-import {ReactFlow,Background,Controls,useNodesState} from '@xyflow/react'
-import '@xyflow/react/dist/style.css'
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  LayoutDashboard,
+  ArrowLeftRight,
+  ClipboardList,
+  Network,
+  BrainCircuit,
+  Database,
+  PanelLeft,
+  Search,
+  Sun,
+  Moon,
+  Bell,
+  Radio,
+  Play,
+  Pause,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  Activity,
+  X,
+  CircleHelp,
+  Sparkles,
+  Share2,
+  ShieldCheck,
+} from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
-import Papa from 'papaparse'
-import {T,demo,days,flag,level,levels,colors,pct,sum,rate,stats,ks,score,prepare,threshold,names,importance} from './data'
+import { api, date, fmt, Health, ReviewNotice, Source, Summary, useData } from './api'
+import { Overview, Records } from './Overview'
+import { Investigation } from './Investigation'
+import { GraphPage } from './EntityGraph'
+import { TrainingCases } from './TrainingCases'
+import { Assistant, type Reply } from './Assistant'
+import { Monitoring, ModelInsights, DataTools } from './Operations'
 import './style.css'
-const pages=['Overview','Transactions','Fraud Detection','Connected Investigation','Drift Monitoring','Explainable AI','AI Assistant','Case Management','Human Feedback','Model Performance','Scenario Simulator','Dataset Management','Settings']
-const icons=[LayoutDashboard,ArrowLeftRight,ScanLine,Network,Activity,BrainCircuit,Sparkles,FolderOpen,MessagesSquare,ChartNoAxesCombined,FlaskConical,Database,Settings]
-const fmt=(n:number)=>n.toLocaleString('en-US',{maximumFractionDigits:2})
-const save=(name:string,str:string)=>{let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([str]));link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)}
-function Chart({data,field='Volume',color='#408fff'}:any){return <ResponsiveContainer height={202} width="100%"><AreaChart data={data} margin={{left:-22,right:15,top:12}}><defs><linearGradient id={field} x1="0" y1="0" x2="0" y2="1"><stop stopColor={color} stopOpacity=".42"/><stop offset="100%" stopColor={color} stopOpacity=".015"/></linearGradient></defs><CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="4 4"/><XAxis dataKey="day" tickFormatter={n=>'D'+n} minTickGap={24}/><YAxis/><Tooltip contentStyle={{background:'var(--panel)',border:'1px solid var(--line)'}} labelFormatter={n=>'Step '+n}/><Area dataKey={field} stroke={color} strokeWidth={2.4} fill={'url(#'+field+')'} type="monotone" isAnimationActive={false}/></AreaChart></ResponsiveContainer>}
-function Bars({pairs}:{pairs:[string,number][]}){let max=Math.max(...pairs.map(p=>Math.abs(p[1])),.001);return <>{pairs.map(([k,v])=><div className="bar" key={k}><span>{k}</span><div><section style={{width:Math.abs(v)*100/max+'%',background:v<0?'#20c89e':undefined}}/></div>{fmt(v)}</div>)}</>}
-function Graph({a,t,open}:any){
- const [hop,H]=state(1),[only,O]=state(false),[focus,F]=state(t.c)
- let links:T[]=a.filter((x:T)=>x.id!==t.id&&(x.c===t.c||x.m===t.m)&&(!only||flag(x))).reverse()
- let list=[t,...links.slice(0,hop===1?6:10)]
- if(hop===2) list.push(...a.filter((x:T)=>!list.includes(x)&&(!only||flag(x))&&list.some(y=>y.c===x.c||y.m===x.m)).reverse().slice(0,5))
- let cs=[...new Set(list.map(x=>x.c))],ms=[...new Set(list.map(x=>x.m))]
- function node(id:string,label:string,x:number,y:number,color:string){return {id,data:{label},position:{x,y},sourcePosition:'right' as any,targetPosition:'left' as any,style:{background:'#101d31',color,border:'1px solid '+color,borderRadius:x===270?6:24,width:145}}}
- const build=()=>[...cs.map((c,i)=>node('c'+c,c,0,(i+.5)*list.length*60/cs.length,'#57adff')),...ms.map((m,i)=>node('m'+m,m,540,(i+.5)*list.length*60/ms.length,'#bb97ff')),...list.map((x,i)=>node(x.id,x.id+' · '+Math.floor(x.r),270,i*60+30,flag(x)?colors[3]:colors[0]))]
- const [nodes,N,change]=useNodesState(build())
- useEffect(()=>N(build()),[hop,only,t])
- let records:T[]=a.filter((x:T)=>[x.c,x.m,x.id].includes(focus))
- return <><div className="row"><button onClick={()=>H(3-hop)}>{hop} hop · switch</button><button onClick={()=>O(!only)}>{only?'Show all':'Focus alerts'}</button><button onClick={()=>N(build())}>Reset layout</button></div><p>Customers → payments with scores → merchants · showing {list.length} payments. Links alone do not establish fraud.</p><div style={{height:440}}><ReactFlow key={hop+String(only)} nodes={nodes} onNodesChange={change} onNodeClick={(_,n)=>F(n.id.startsWith('TX')?n.id:n.id.slice(1))} edges={list.flatMap(x=>[['c'+x.c,x.id],[x.id,'m'+x.m]].map(([source,target])=>({source,target,id:source+'-'+target,style:{stroke:flag(x)?colors[3]:'#48769a'}})))} nodesConnectable={false} fitView><Background/><Controls/></ReactFlow></div><h3>{focus} · {records.length} transactions · {fmt(sum(records))} units · {records.filter(flag).length} alerts</h3>{records.map(x=><button className="wide" key={x.id} onClick={()=>open(x)}>Day {x.d}　{x.c} → {x.m}　{x.k}　{fmt(x.amount)}　Score {Math.floor(x.r)} <ArrowUpRight/></button>)}</>
+
+const pages = [
+  'Overview',
+  'Transactions',
+  'Review queue',
+  'Model insights',
+  'Pipeline DAG',
+  'Data & replay',
+  'Gemini assistant',
+  'Entity graph',
+  'Training cases',
+]
+const routes = [
+  '',
+  '#transactions',
+  '#reviews',
+  '#model',
+  '#pipeline',
+  '#data',
+  '#assistant',
+  '#graph',
+  '#training',
+]
+function currentPage() {
+  return Math.max(0, routes.indexOf(location.hash))
 }
-const statuses=['Open','Under Investigation','Needs Further Review','Resolved','Closed']
-function App(){
- const [p,P]=state(0),[small,S]=state(innerWidth<950),[light,L]=state(false),[query,Q]=state(''),[risk,R]=state('All risks'),[span,D]=state(30),[page,A]=state(0),[field,J]=state('Volume'),[sort,B]=state('Newest'),[pop,U]=state(''),[read,W]=state(false)
- const [a,Data]=state<T[]>(demo),[t,Tset]=state<T>(demo.filter(flag).at(-1)!),[file,File]=state('Synthetic banking activity'),[split,Split]=state(120),[limit,Limit]=state(.1),[preview,V]=state<any>(null)
- const [cases,C]=state<any[]>(JSON.parse(localStorage.getItem('sxCases')||'[]')),[board,Y]=state(false),[chat,M]=state<string[]>([]),[draft,E]=state('')
- const [scenario,G]=state(0),[size,Z]=state(200),[intensity,I]=state(60),[run,Run]=state(false),[count,K]=state(0)
- useEffect(()=>{if(run){let id=setInterval(()=>K(n=>Math.min(size,n+5)),120);return ()=>clearInterval(id)}},[run,size])
- useEffect(()=>{if(count>=size)Run(false)},[count,size])
- const last=a.at(-1)!.d,view=a.filter(x=>x.d>last-span),prev=a.filter(x=>x.d<=last-span&&x.d>last-2*span),alerts=view.filter(flag).reverse(),daily=days(view),ref=a.filter(x=>x.d<split),cur=a.filter(x=>x.d>=split),drift=ref.length&&cur.length?ks(ref,cur):0
- const pending=cases.filter(c=>!statuses.slice(3).includes(c.status)),job=cases.find(j=>j.id===t.id)
- function go(i:number){P(i);A(0);Q('');R('All risks');U('');if(innerWidth<950)S(true);window.scrollTo(0,0)}
- function open(x:T,i=3){Tset(x);M([]);go(i)}
- function update(x:T,props:any={}){
- let old=cases.find(j=>j.id===x.id)||{id:x.id,status:'Open',owner:'Vaishnavi T.',priority:levels[level(x)],created:new Date().toLocaleString(),history:[]}
- let next=[{...old,...props,history:[...old.history,{...props,by:'VT',at:new Date().toLocaleString(),model:'RF 1.0',score:x.r,prediction:flag(x)?'Suspicious':'Legitimate'}]},...cases.filter(j=>j.id!==x.id)]
- C(next);if(a===demo)localStorage.setItem('sxCases',JSON.stringify(next))
- }
- const selected=<section className="box"><div className="row"><strong>{t.id}</strong><b style={{color:colors[level(t)]}}>{levels[level(t)]} · {Math.floor(t.r)}/100</b>{flag(t)?'Suspicious':'Legitimate'} <span>Step {t.d}</span></div><h2>{fmt(t.amount)} units　·　{t.k}</h2><p>{t.c} → {t.m}　 /　 RF 1.0　 /　 Score is uncalibrated</p><div className="row">{[3,5,4,6,8].map(i=><button key={i} className={i===p?'active':''} onClick={()=>go(i)}>{pages[i]}</button>)}<button className="primary" onClick={()=>{if(!job)update(t);go(7)}}>{job?'View case':'Create case'}</button></div></section>
- const pairs=levels.map((name,i)=>({name,value:view.filter(x=>level(x)===i).length}))
- function table(data:T[],short=false){
- let list=data.filter(x=>(risk==='All risks'||levels[level(x)]===risk)&&[x.c,x.m,x.id,x.k].join(' ').toLowerCase().includes(query.toLowerCase()))
- if(sort!=='Newest')list.sort((a,b)=>sort==='Highest score'?b.r-a.r:b.amount-a.amount)
- return <section className="box"><div className="row"><h3>{short?'Recent alerts':'Transaction records'} <small>{fmt(list.length)}</small></h3><div className="push"/>{short?<button onClick={()=>go(2)}>View all <ArrowRight/></button>:<><select value={risk} onChange={e=>{R(e.target.value);A(0)}}>{['All risks',...levels].map(x=><option key={x}>{x}</option>)}</select><select value={sort} onChange={e=>{B(e.target.value);A(0)}}>{['Newest','Highest score','Highest amount'].map(x=><option key={x}>{x}</option>)}</select><button onClick={()=>save('filtered.csv',Papa.unparse(list.map(({x,sh,...r})=>r),{escapeFormulae:true}))}><Download/>Export</button></>}</div><div className="scroll"><table><thead><tr>{'Transaction Customer Merchant Amount Category Step Score Risk Prediction Status'.split(' ').map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{list.slice(page*12,page*12+(short?5:12)).map(x=><tr key={x.id} onClick={()=>open(x)}><td>{x.id}</td><td>{x.c}</td><td>{x.m}</td><td>{fmt(x.amount)}</td><td>{x.k}</td><td>{x.d}</td><td><b>{Math.floor(x.r)}</b></td><td><b style={{color:colors[level(x)]}}>● {levels[level(x)]}</b></td><td>{flag(x)?'Suspicious':'Legitimate'}</td><td>{cases.find(c=>c.id===x.id)?.status||'Unassigned'}　›</td></tr>)}</tbody></table></div>{!list.length&&<p>No matches in this date range.</p>}{!short&&<div className="row"><button disabled={!page} onClick={()=>A(page-1)}>Previous</button>{page+1} / {Math.max(1,Math.ceil(list.length/12))}<button disabled={(page+1)*12>=list.length} onClick={()=>A(page+1)}>Next</button></div>}</section>
- }
- const sh=t.sh||score(t.x,true).sh!,weights=names.map((n,i)=>[n,sh[i]] as [string,number]).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))
- const related=a.filter(x=>x.c===t.c&&x.d<t.d)
- const report=[t.id+' • '+(flag(t)?'Suspicious':'Legitimate')+' • score '+Math.floor(t.r)+' / 100',fmt(t.amount)+' units · '+t.k+' · step '+t.d,'Largest model contributions: '+weights.slice(0,3).map(([n,v])=>n+' '+(v>0?'+':'')+fmt(v)).join(', '),'Prior 7 days: '+t.x[2]+' payments. '+(t.x[2]?'Amount ratio '+fmt(t.x[3])+'×. ':'')+(t.x[4]?'First observed merchant.':'Previously observed merchant.'),'Previous merchants: '+([...new Set(related.map(x=>x.m))].join(', ')||'None observed'),'Window amount KS: '+(ref.length&&cur.length?drift.toFixed(3):'Unavailable'),'Check supporting receipts and customer authorization. Device evidence unavailable. This score does not establish fraud.']
- async function ask(q:string){
- if(endpoint&&a===demo){
- try{
- const {answer}=await api('assistant/chat',{key:t.id,topic:/merchant/i.test(q)?'history':/drift/i.test(q)?'drift':/why/i.test(q)?'drivers':'summary'})
- M([...chat,q,'Gemini · '+answer]);E('');return
- }catch{M([...chat,q,'Gemini unavailable. Local summary · '+report.join('\n')]);return}
- }
- M([...chat,q,/merchant/i.test(q)?report[4]:/drift/i.test(q)?report[5]:/why/i.test(q)?report.slice(2,4).join('\n'):report.join('\n')]);E('')}
- const perf=stats(cur)
- const [service,Service]=state('')
- useEffect(()=>{let active=true;Service('')
- if(endpoint&&a===demo&&(p===4||p===9))api(p===4?'drift?split='+split:'models/metrics').then(v=>{if(active)Service(p===4?'SciPy KS p-value · '+v.p_value.toExponential(3):'ROC-AUC '+v.roc_auc.toFixed(4)+' · Average precision '+v.average_precision.toFixed(4))}).catch(()=>{if(active)Service('Local API unavailable')})
- return ()=>{active=false}},[p,split,a])
- function kpi(label:string,n:number,old:number,Icon:any,color:string,chart:number[],i:number){
- let min=Math.min(...chart),diff=Math.max(...chart)-min
- return <article className="box" key={label}><div className="row"><i style={{color,background:color+'17'}}><Icon/></i>{label}</div><h1>{i===1?fmt(Math.round(n)):fmt(n)}</h1><svg className="spark" viewBox="0 0 100 40"><polyline fill="none" stroke={color} strokeWidth="2" points={chart.slice(-24).map((x,j)=>j*4.3+','+(36-31*(x-min)/(diff||1))).join(' ')}/></svg><small>{old?<><b style={{color}}>{n>=old?'↑ ':'↓ '}{pct(Math.abs(n/old-1))}</b> vs prior {span} days</>:'No comparable period'}</small></article>
- }
- const base=a.slice(-size).slice(0,count)
- const sim=base.map((x,i)=>{let inject=scenario===2&&i%5===0,ratio=inject?1+intensity/10:scenario===1&&x.y===0?1+intensity/100:1;let v=x.x.slice();v[0]*=ratio;if(v[2])v[3]*=ratio;if(inject)v[4]=1;return {...x,x:v,amount:v[0],m:inject?'SIM-HUB':x.m,...score(v)}})
- function reset(){Run(false);K(0)}
- function upload(f:File){
- if(!f)return;V(null)
- if(f.size>50*1024*1024)return V({error:'50 MB limit exceeded'})
- Papa.parse(f,{header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim(),complete:r=>{
- let keys='step customer age gender zipcodeOri merchant zipMerchant category amount fraud'.split(' ')
- let rows=r.data.map((o:any)=>keys.map(k=>String(o[k]??'').trim().replace(/^'|'$/g,'')))
- let missing=rows.flat().filter(x=>!x).length,duplicates=rows.length-new Set(rows.map(x=>JSON.stringify(x))).size
- if(!rows.length||r.errors.length||rows.some(x=>!x[0]||!x[1]||!x[5]||!x[7]||!x[8]||!Number.isSafeInteger(+x[0])||+x[0]<0||!Number.isFinite(+x[8])||+x[8]<0||!['','0','1'].includes(x[9]))||keys.some(k=>!r.meta.fields?.includes(k)))return V({error:'Invalid BankSim columns or values. Missing fields: '+missing})
- V({rows:rows.map(x=>x.map((v,i)=>[0,8,9].includes(i)?v===''?-1:+v:v)).sort((a,b)=>+a[0]- +b[0]),missing,duplicates,name:f.name})
- }})
- }
- function compare(x:T[],y:T[]){
- let measure=(v:T[])=>[fmt(sum(v)/v.length),pct(rate(v)),v.filter(flag).length,fmt(v.length/days(v).length),stats(v).Precision,stats(v).Recall]
- return <section className="box"><h3>Behaviour comparison</h3><table><thead><tr><th>Metric</th><th>Baseline</th><th>Current</th></tr></thead><tbody>{['Mean amount','Alert rate','Alerts','Payments / active day','Precision¹','Recall¹'].slice(0,p===10?4:6).map((n,i)=><tr key={n}><td>{n}</td><td>{measure(x)[i]}</td><td>{measure(y)[i]}</td></tr>)}</tbody></table><p>Amount KS distance　<b>{ks(x,y).toFixed(3)}</b>　{ks(x,y)>=limit?'Review distribution shift':'Below review threshold'}</p></section>
- }
- const alertsCount=alerts.filter(x=>x.r>=90).length
- const notices=[[2,alertsCount+' critical alerts'],[4,drift>=limit?'Amount distribution shifted':'Check drift metrics'],[7,pending.length+' active investigations'],[11,file+' ready']]
- return <div className={(small?'mini ':'')+(light?'light':'')}><aside><div className="brand"><ShieldCheck/>Sentinel<span>X</span><em>AI</em></div>{pages.map((x,i)=>{let Icon=icons[i];return <React.Fragment key={x}>{[0,3,7,11].includes(i)&&<label>{({0:'Workspace',3:'Intelligence',7:'Operations',11:'System'})[i]}</label>}<button title={x} onClick={()=>go(i)} className={p===i?'active':''}><Icon/><span>{x}</span></button></React.Fragment>})}<footer>The Outliers <br/>WCE Hackathon 2027</footer></aside>
- <main><header><button onClick={()=>S(!small)}><PanelLeft/></button><div className="search"><Search/><input placeholder="Search transactions, customers, merchants…" value={query} onChange={e=>{if(p!==1){go(1);D(Infinity)};Q(e.target.value);A(0)}}/></div><div className="push"/><small className="hide"><b>●</b> Model ready　 /　 RF v1.0</small><button onClick={()=>L(!light)}>{light?<Moon/>:<Sun/>}</button><button onClick={()=>U(pop?'':'alerts')}><Bell/>{!read&&<sup>4</sup>}</button><button className="avatar" onClick={()=>go(12)}>VT</button></header>
- {pop&&<section className="box pop"><h3>Notifications</h3>{notices.map(([i,n])=><button className="wide" key={i} onClick={()=>go(+i)}>{n}<ChevronRight/></button>)}<button onClick={()=>{W(true);U('')}}>Mark all read</button></section>}
- <div className="workspace"><div className="row title"><h1>{p===0?'Intelligence overview':pages[p]}</h1><em>Demo mode</em><div className="push"/>{p<=2&&<><CalendarDays/><select value={span} onChange={e=>{D(+e.target.value);A(0)}}>{[7,30,60,180,Infinity].map(n=><option key={n} value={n}>{isFinite(n)?'Last '+n+' days':'All steps'}</option>)}</select><button className="primary" onClick={()=>go(11)}><UploadCloud/> Import CSV</button></>}</div>
- <p className="sub">{file}　 /　 {p<=2?'Steps '+view[0].d+'–'+last+'　 /　 ':''}Synthetic-trained model · amounts in dataset units</p>
- {service&&<strong>{service}</strong>}{p===0&&<>
- <div className="grid">{kpi('Transactions',view.length,prev.length,ArrowLeftRight,'#5499ff',daily.map(x=>x.Volume),0)}{kpi('Total value',sum(view),sum(prev),Wallet,'#25cdb8',daily.map(x=>x.Total),1)}{kpi('Suspicious',alerts.length,prev.filter(flag).length,TriangleAlert,colors[3],daily.map(x=>x.Alerts),2)}{kpi('High & critical',view.filter(x=>x.r>=70).length,prev.filter(x=>x.r>=70).length,ScanLine,colors[1],daily.map(x=>x.High),3)}</div>
- <div className="split"><section className="box"><div className="row"><h3>Transaction activity</h3><div className="push"/><select value={field} onChange={e=>J(e.target.value)}>{['Volume','Alerts','Rate','Average'].map(x=><option key={x}>{x}</option>)}</select></div><Chart data={daily} field={field}/></section>
- <section className="box"><h3>Risk distribution</h3><div className="ring"><div style={{position:'relative'}}><ResponsiveContainer width="100%" height={190}><PieChart><Pie data={pairs.filter(x=>x.value)} dataKey="value" innerRadius="72%" outerRadius="92%" startAngle={90} endAngle={-270} paddingAngle={2} stroke="none" isAnimationActive={false}>{pairs.map((x,i)=>x.value?<Cell key={i} fill={colors[i]}/>:null)}</Pie></PieChart></ResponsiveContainer><center><strong>{pct(rate(view))}</strong><br/>Alert rate</center></div><div>{pairs.map((x,i)=><button className="wide" key={i} onClick={()=>{go(1);R(x.name)}}><b style={{color:colors[i]}}>●</b>{x.name}<div className="push"/>{fmt(x.value)}</button>)}</div></div></section></div>
- <div className="strip box">{[[7,'Pending cases',pending.length],[4,'Drift alerts',+(drift>=limit)],[9,'Monitoring recall',perf.Recall],[10,'Scenario simulator','Run →']].map(([i,n,v])=><button key={i} onClick={()=>go(+i)}>{n} <b>{v}</b></button>)}</div>{table(alerts,true)}
- <div className="split">{['Category volume','Flagged merchants'].map((n,i)=><section className="box" key={n}><h3>{n}</h3><Bars pairs={Object.entries((i?alerts:view).reduce((m,x)=>{let k=i?x.m:x.k;m[k]=(m[k]||0)+1;return m},Object.create(null) as Record<string,number>)).sort((a,b)=>b[1]-a[1]).slice(0,7)}/></section>)}</div></>}
- {p===1&&table([...view].reverse())}
- {p===2&&<><section className="box"><h3>Random Forest · 32 trees</h3><p>Alert threshold {threshold} / 100 selected on synthetic validation days 100–119. Risk bands begin at 0, 40, 70 and 90. Select an alert to investigate.</p></section>{table(alerts)}</>}
- {[3,5,6,8].includes(p)&&selected}
- {p===3&&<section className="box"><Graph key={t.id} a={a} t={t} open={open}/></section>}
- {p===4&&<><section className="box"><div className="row">Reference from {a[0].d} · current starts <input type="number" value={split} onChange={e=>Split(+e.target.value)}/> through {last}　KS threshold <input type="number" min=".01" max="1" step=".01" value={limit} onChange={e=>Limit(Math.min(1,Math.max(.01,+e.target.value)))}/></div><p>¹ Labelled rows only. The reference may include training records. Changes in spending alone do not imply fraud or concept drift.</p></section>{ref.length&&cur.length?<div className="split">{compare(ref,cur)}<section className="box"><h3>Daily mean amount</h3><Chart data={days(a)} field="Average"/></section></div>:<p>Choose a split within the dataset.</p>}<section className="box"><h3>Daily alert rate (%)</h3><Chart data={days(a)} field="Rate" color={colors[3]}/></section></>}
- {p===5&&<section className="box"><h3>{t.sh?'Tree SHAP':'Tree path contributions'} · score points</h3><p>Blue raises the score. Green lowers it. {report[3]}</p><Bars pairs={weights}/></section>}
- {p===6&&<section className="box"><h3>Investigation assistant · {endpoint&&a===demo?"Gemini with local fallback":"simulated responses"}</h3><p>Questions map to drivers, history, drift or summary.</p>{chat.map((x,i)=><pre key={i}>{x}</pre>)}<div className="row">{['Why flagged?','Connected merchants','Drift results','Summarize case'].map(q=><button key={q} onClick={()=>ask(q)}>{q}</button>)}</div><form onSubmit={e=>{e.preventDefault();ask(draft)}}><input required value={draft} placeholder="Ask about this payment…" onChange={e=>E(e.target.value)}/><button className="primary">Ask</button><button type="button" onClick={()=>save(t.id+'.txt',report.join('\n'))}>Export report</button></form></section>}
- {p===7&&<><div className="row"><button onClick={()=>Y(!board)}>{board?'List view':'Kanban board'}</button><button onClick={()=>go(2)}>Browse alerts</button></div>{!cases.length&&<p>Select an alert and create a case to begin.</p>}<div className={board?'board':''}>{(board?statuses:['All cases']).map(s=><div key={s}><h3>{s}</h3>{cases.filter(j=>!board||j.status===s).map(j=>{let x=a[+j.id.slice(3)-100001];return <section key={j.id} className="box"><div className="row"><button onClick={()=>open(x)}>CASE-{x.id.slice(3)} ↗</button>{x.c} → {x.m} · {Math.floor(x.r)} / 100　{j.created}{['status','priority'].map((k,i)=><select key={k} value={j[k]} onChange={e=>update(x,{[k]:e.target.value})}>{(i?levels:statuses).map(v=><option key={v}>{v}</option>)}</select>)}<input defaultValue={j.owner} onBlur={e=>e.target.value!==j.owner&&update(x,{owner:e.target.value})}/><button onClick={()=>open(x,8)}>Review & notes</button><button onClick={()=>save(x.id+'.json',JSON.stringify({case:j,transaction:x},null,2))}>Export</button></div></section>})}</div>)}</div></>}
- {p===8&&<section className="box"><h3>Investigator review</h3><p>Opinions are stored separately from labels. {a===demo?'Saved on this browser.':'Imported cases last until reload.'}</p><form onSubmit={e=>{e.preventDefault();let data=Object.fromEntries(new FormData(e.currentTarget));update(t,{...data,status:data.outcome===statuses[2]?statuses[2]:job?.status||statuses[0]});e.currentTarget.reset()}}><select name="outcome">{['Suspicious','Likely Legitimate',statuses[2]].map(x=><option key={x}>{x}</option>)}</select><select name="confidence">{levels.slice(0,3).map(x=><option key={x}>{x} confidence</option>)}</select><textarea required name="remarks" placeholder="Remarks and supporting evidence"/><button className="primary">Submit feedback</button></form><h3>Review history</h3>{job?.history.slice().reverse().map((h:any,i:number)=><pre key={i}>{Object.values(h).join(' · ')}</pre>)}</section>}
- {p===9&&<><section className="box"><h3>RF 1.0 · fixed synthetic holdout</h3><p>Train 7,511　 /　 Validation 1,547　 /　 Test 4,475　 /　 Days 120–179</p><div className="grid">{Object.entries(stats(demo.slice(9058))).map(([k,v])=><article className="box" key={k}>{k.toUpperCase()}<h2>{v}</h2></article>)}</div></section><section className="box"><h3>Global importance (%)</h3><Bars pairs={names.map((x,i)=>[x,importance[i]*100])}/></section></>}
- {p===10&&<><section className="box"><h3>Sandbox · independent synthetic replay</h3><div className="row">{['Normal activity','Seasonal spending','Emerging suspicious activity'].map((x,i)=><button key={x} className={scenario===i?'active':''} onClick={()=>{reset();G(i)}}>{x}</button>)}</div><p>{['Unchanged records','Raise labelled legitimate amounts. Seasonal shifts can trigger alerts.','Route every fifth payment to a synthetic hub and increase its amount.'][scenario]} Historical features use the original baseline.</p><div className="row">Batch {size}<input type="range" min={Math.min(10,a.length)} max={Math.min(1000,a.length)} value={size} onChange={e=>{reset();Z(+e.target.value)}}/>Intensity {intensity}%<input type="range" disabled={!scenario} value={intensity} onChange={e=>{reset();I(+e.target.value)}}/><button className="primary" onClick={()=>{if(count===size)K(0);Run(!run)}}>{run?<Pause/>:<Play/>}{run?'Pause':'Start'}</button><button onClick={reset}><RotateCcw/>Reset</button>{count}/{size}</div></section>{count>0&&<div className="split">{compare(base,sim)}<section className="box"><h3>Simulated alerts</h3>{sim.filter(flag).slice(-10).map(x=><p key={x.id}>{x.c} → {x.m} · {fmt(x.amount)} · score {Math.floor(x.r)}</p>)}</section></div>}</>}
- {p===11&&<><section className="box"><h3>{file} · processed</h3><p>{fmt(a.length)} rows · 10 columns · steps {a[0].d}–{last} · {a.filter(x=>x.y===1).length} positive labels · {a.filter(x=>x.y<0).length} unlabelled</p><p>BankSim CSV · up to 50 MB. Use anonymized data. Unknown categories map to an all-zero category vector. Imported results are exploratory.</p><input type="file" accept=".csv" onChange={e=>upload(e.target.files![0])}/>{preview?.error&&<p>{preview.error}</p>}{preview?.rows&&<><p>{preview.rows.length} rows · {preview.missing} missing values · {preview.duplicates} duplicates retained</p><pre>{Papa.unparse(preview.rows.slice(0,4))}</pre><button className="primary" onClick={()=>{let rows=prepare(preview.rows);Data(rows);Tset(rows.find(flag)||rows[0]);M([]);C([]);File(preview.name);Split(Math.floor((rows[0].d+rows.at(-1)!.d)/2)+1);Z(Math.min(200,rows.length));reset();V(null);D(Infinity);go(1)}}>Process & score batch</button></>}<p>Loading another dataset replaces temporary imported cases. Reload to restore the synthetic workspace.</p></section></>}
- {p===12&&<section className="box"><h3>Vaishnavi Thorbole · demo investigator</h3><button onClick={()=>L(!light)}>Switch theme</button><p>SentinelX AI　 /　 Detect. Connect. Investigate. Adapt.</p><p>The Outliers · PTVA · WCE Hackathon 2027</p><p>Local demonstration only. Cloud authentication, live monitoring and AI services are disconnected.</p></section>}
- </div></main></div>
+const icons = [
+  LayoutDashboard,
+  ArrowLeftRight,
+  ClipboardList,
+  BrainCircuit,
+  Network,
+  Database,
+  Sparkles,
+  Share2,
+  ShieldCheck,
+]
+const sourceNames = { history: 'CSV history', live: 'Kafka live', replay: 'March replay' }
+function Logo() {
+  return (
+    <div className="logo">
+      <svg viewBox="0 0 42 46" fill="none" aria-hidden="true">
+        <path d="M21 2 39 9v13c0 9-9 17-18 22C12 39 3 31 3 22V9Z" fill="currentColor" opacity=".12" />
+        <path
+          d="M4 22V10L21 3l17 7v11c0 10-8 17-17 22C14 39 9 34 6 29"
+          stroke="currentColor"
+          strokeWidth="3.4"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M1 24h12l5-9 6 15 4-9h6"
+          stroke="currentColor"
+          strokeWidth="3.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <strong>
+        Sentinel<span>X</span>
+      </strong>
+    </div>
+  )
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+
+function App() {
+  const [page, select] = useState(currentPage),
+    [visitedAssistant, visitAssistant] = useState(currentPage() === 6),
+    [mobile, menu] = useState(false),
+    [mini, collapse] = useState(false)
+  const [light, theme] = useState(localStorage.getItem('sx-light') === 'on')
+  const [source, setSource] = useState<Source>('history'),
+    [days, period] = useState(30)
+  const [route, setRoute] = useState('All'),
+    [status, setStatus] = useState('All'),
+    [query, search] = useState('')
+  const [id, open] = useState(''),
+    [health, update] = useState<Health>(),
+    [offline, setOffline] = useState(false)
+  const [error, warn] = useState(''),
+    [revision, refresh] = useState(0),
+    [notices, show] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const lastAlerts = useRef<Health['latest'] | null>(null)
+  const [toast, notify] = useState<ReviewNotice | null>(null)
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => notify(null), 8000)
+    return () => clearTimeout(timer)
+  }, [toast])
+  const active = source !== 'history'
+  const version = revision + (active ? health?.revision || 0 : 0) + Number(offline)
+  const { data: s, error: loadError } = useData<Summary>(
+    'dashboard/summary?source=' + source + '&days=' + days,
+    version,
+  )
+  async function check() {
+    try {
+      const result = await api<Health>('health')
+      if (lastAlerts.current) {
+        const next = result.latest || {}
+        for (const kind of ['live', 'replay'] as const) {
+          const alert = next[kind]
+          if (alert && alert.id !== lastAlerts.current[kind]?.id) {
+            notify(alert)
+            break
+          }
+        }
+      }
+      lastAlerts.current = result.latest || {}
+      update(result)
+      setOffline(false)
+    } catch {
+      setOffline(true)
+    }
+  }
+  useEffect(() => {
+    check()
+    const timer = setInterval(check, 2000)
+    const keyboard = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        open('')
+        menu(false)
+        show(false)
+      }
+      if (
+        e.key === '/' &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)
+      ) {
+        e.preventDefault()
+        input.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', keyboard)
+    const onHash = () => go(currentPage())
+    window.addEventListener('hashchange', onHash)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('keydown', keyboard)
+      window.removeEventListener('hashchange', onHash)
+    }
+  }, [])
+  function filter(r: string, q: string, st: string) {
+    setRoute(r)
+    setStatus(st)
+    search(q)
+  }
+  function go(n: number) {
+    if (location.hash !== routes[n])
+      history.pushState(null, '', location.pathname + location.search + routes[n])
+    if (n === 6) visitAssistant(true)
+    menu(false)
+    show(false)
+    open('')
+    select(n)
+    warn('')
+    notify(null)
+    filter('All', '', n === 2 ? 'Open' : 'All')
+    window.scrollTo(0, 0)
+  }
+  function viewAnswer(page: number, reply?: Reply) {
+    go(page)
+    if (page !== 1 || !reply) return
+    const { evidence, context } = reply
+    const span =
+      context.start && context.end && context.end === s?.end
+        ? 1 + (Date.parse(context.end) - Date.parse(context.start)) / 86400000
+        : 90
+    period([7, 14, 30, 90].find((d) => d >= span) ?? 90)
+    const flagged = ['alerts', 'alert rate'].includes(String(evidence.metric)) || 'flagged' in evidence
+    const highRisk = evidence.metric === 'high risk' || 'high' in evidence
+    filter(
+      highRisk ? 'High risk' : 'All',
+      typeof evidence.channel === 'string' ? evidence.channel : '',
+      flagged ? 'Flagged' : 'All',
+    )
+  }
+  function changeSource(value: Source) {
+    setSource(value)
+    go(page)
+  }
+  async function play(rate: number) {
+    const playing = !health?.stream.playing
+    try {
+      await api('replay', { playing, rate })
+      if (playing) {
+        setSource('replay')
+        go(0)
+      }
+      await check()
+    } catch (e) {
+      warn(String(e))
+    }
+  }
+  const stream = health?.stream
+  const pending = s?.totals.pending || 0
+  const group = page < 3 ? 'Workspace' : page >= 7 ? 'Investigation' : 'Intelligence'
+  const ready = stream?.ready && !offline
+  return (
+    <div
+      className={
+        'app' + (light ? ' light' : '') + (mini ? ' mini-nav' : '') + (mobile ? ' visible' : '')
+      }
+    >
+      {mobile && <div className="shade" onClick={() => menu(false)} />}
+      <aside>
+        <Logo />
+        {pages.map((label, i) => {
+          const Icon = icons[i]
+          return (
+            <div key={label}>
+              {(i === 0 || i === 3 || i === 7) && (
+                <div className="group">
+                  {i === 0 ? 'Workspace' : i === 7 ? 'Investigation' : 'Intelligence'}
+                </div>
+              )}
+              <button
+                title={label}
+                aria-current={i === page ? 'page' : undefined}
+                aria-label={label}
+                className={'nav ' + (i === page ? 'selected' : '')}
+                onClick={() => go(i)}
+              >
+                <Icon size={18} />
+                <span>{label}</span>
+                {i === 2 && pending > 0 && <b className="push">{fmt(pending)}</b>}
+              </button>
+            </div>
+          )
+        })}
+        <div className="foot">
+          <button className="broker" onClick={() => go(4)} title="Open pipeline">
+            <Radio size={17} className={ready ? 'good' : 'warn'} />
+            <div>
+              Kafka stream
+              <small>{ready ? (stream?.playing ? 'Replaying' : 'Connected') : 'Disconnected'}</small>
+            </div>
+            <i className={'push dot ' + (ready ? 'good' : 'warn')} />
+          </button>
+          <div className="profile">
+            <b>LA</b>
+            <div>
+              Local analyst<small>The Outliers</small>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <button
+            className="plain"
+            aria-label="Toggle sidebar"
+            onClick={() => (window.innerWidth < 930 ? menu(!mobile) : collapse(!mini))}
+          >
+            <PanelLeft size={18} />
+          </button>
+          <div className="crumb">
+            {group}
+            <ChevronRight size={14} />
+            <span>{pages[page]}</span>
+          </div>
+          <div className="search push">
+            <Search size={16} />
+            <input
+              ref={input}
+              value={query}
+              aria-label="Search transactions"
+              placeholder="Search transactions…"
+              onChange={(e) => {
+                if (page !== 1 && page !== 2) {
+                  go(1)
+                  period(90)
+                }
+                search(e.target.value)
+              }}
+            />
+            {query ? (
+              <button className="plain" aria-label="Clear" onClick={() => search('')}>
+                <X size={14} />
+              </button>
+            ) : (
+              <kbd>/</kbd>
+            )}
+          </div>
+          {page !== 6 && (
+            <button
+              type="button"
+              className="ask-shortcut"
+              title="Ask assistant"
+              aria-label="Ask assistant"
+              onClick={() => go(6)}
+            >
+              <Sparkles size={16} />
+              <span>Ask assistant</span>
+            </button>
+          )}
+          <label className="source">
+            <Database size={15} />
+            <select
+              aria-label="Source"
+              value={source}
+              onChange={(e) => changeSource(e.target.value as Source)}
+            >
+              {Object.entries(sourceNames).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} />
+          </label>
+          <button
+            className="plain"
+            aria-label="Toggle theme"
+            onClick={() => {
+              theme(!light)
+              localStorage.setItem('sx-light', !light ? 'on' : 'off')
+            }}
+          >
+            {light ? <Moon /> : <Sun />}
+          </button>
+          <button className="plain bell" aria-label="Notifications" onClick={() => show(!notices)}>
+            <Bell />
+            {pending > 0 && <i />}
+          </button>
+          {notices && (
+            <section className="card notifications">
+              <h3>Notifications</h3>
+              <button onClick={() => go(2)}>
+                {fmt(pending)} open cases in {sourceNames[source]} <ChevronRight />
+              </button>
+              {Object.values(health?.latest || {}).map(
+                (a) =>
+                  a && (
+                    <button
+                      key={a.source}
+                      onClick={() => {
+                        changeSource(a.source)
+                        open(a.id)
+                      }}
+                    >
+                      {sourceNames[a.source]} · {a.id} <ChevronRight />
+                    </button>
+                  ),
+              )}
+              <button onClick={() => go(4)}>
+                Kafka {ready ? 'connected' : 'offline'} <ChevronRight />
+              </button>
+              {!!s?.drift.ks && s.drift.ks > 0.15 && (
+                <button onClick={() => go(4)}>
+                  Review amount drift <ChevronRight />
+                </button>
+              )}
+            </section>
+          )}
+        </header>
+        <div className="workspace">
+          <div className="heading line wrap">
+            <div>
+              <h1>{page === 0 ? 'Fraud overview' : pages[page]}</h1>
+              <div className="subtitle">
+                {page < 3
+                  ? page === 2
+                    ? 'All open and completed investigations across this source'
+                    : (s?.start
+                        ? date(s.start) + ' – ' + date(s.end) + ' ' + s.end.slice(0, 4) + '  ·  '
+                        : '') + sourceNames[source]
+                  : [
+                      'Detection quality and scoring policy',
+                      'Follow each payment through the scoring stages',
+                      'Input data and isolated test runs',
+                      'Investigation chat · ' + sourceNames[source],
+                      'Explore shared identifiers · ' + sourceNames[source],
+                      'Authorized access · Kafka live only',
+                    ][page - 3]}
+                {page < 2 && (
+                  <>
+                    <i /> XGBoost {health ? '· ' + health.model.slice(0, 6) : ''}
+                  </>
+                )}
+              </div>
+            </div>
+            <span className="push" />
+            {page < 2 && (
+              <label className="range">
+                <CalendarDays size={16} />
+                <select aria-label="Period" value={days} onChange={(e) => period(+e.target.value)}>
+                  {[7, 14, 30, 90].map((v) => (
+                    <option key={v} value={v}>
+                      Last {v} days
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={15} />
+              </label>
+            )}
+            {page < 2 && (
+              <button
+                className="primary"
+                onClick={() => (ready ? play(stream?.rate || 5) : go(4))}
+                disabled={ready && stream?.cursor === stream?.total && !stream?.playing}
+              >
+                {ready ? (
+                  stream?.playing ? (
+                    <>
+                      <Pause />
+                      Pause replay
+                    </>
+                  ) : (
+                    <>
+                      <Play />
+                      Replay stream
+                    </>
+                  )
+                ) : (
+                  <>
+                    <Activity />
+                    Pipeline DAG
+                  </>
+                )}
+              </button>
+            )}
+            {page === 4 && (
+              <button className="primary" onClick={() => go(7)}>
+                <Share2 />
+                Entity graph
+              </button>
+            )}
+            {page === 2 && (
+              <button onClick={() => go(3)}>
+                <CircleHelp />
+                Routing rules
+              </button>
+            )}
+          </div>
+          {(offline || error || loadError) && (
+            <div role="alert" className="notice bad">
+              {offline ? 'API unavailable. Start the local backend on port 8000.' : error || loadError}
+            </div>
+          )}
+          {active && page < 3 && (
+            <div className="line notice wrap">
+              <Radio size={16} />
+              {source === 'live'
+                ? 'Live Kafka input · sentinelx.transactions'
+                : 'Isolated March replay · ' +
+                  fmt(stream?.cursor || 0) +
+                  ' of ' +
+                  fmt(stream?.total || 17209) +
+                  ' submitted'}
+              <button className="link push" onClick={() => changeSource('history')}>
+                Back to history
+              </button>
+            </div>
+          )}
+          {s && health ? (
+            <>
+              {page === 0 && (
+                <Overview
+                  s={s}
+                  open={open}
+                  filter={(r, q = '', st = 'All') => {
+                    go(1)
+                    filter(r, q, st)
+                  }}
+                />
+              )}
+              {(page === 1 || page === 2) && (
+                <Records
+                  key={[page, query, source, status, route, days].join('|')}
+                  queue={page === 2}
+                  source={source}
+                  route={route}
+                  query={query}
+                  status={status}
+                  days={page === 2 ? 0 : days}
+                  revision={version}
+                  filter={filter}
+                  open={open}
+                />
+              )}
+              {page === 3 && <ModelInsights h={health} />}
+              {page === 4 && (
+                <Monitoring h={health} s={{ ...s, drift: health.drift?.[source] || s.drift }} />
+              )}
+              {page === 5 && <DataTools h={health} play={play} />}
+              {page === 7 && (
+                <GraphPage
+                  key={source}
+                  source={source}
+                  initial={s.alerts[0]?.id}
+                  open={open}
+                  go={() => go(4)}
+                />
+              )}
+            </>
+          ) : (
+            page !== 6 && page !== 8 && !offline && !loadError && <p>Loading workspace…</p>
+          )}
+          {page === 8 && (
+            <TrainingCases
+              open={(key) => {
+                if (source !== 'live') changeSource('live')
+                open(key)
+              }}
+            />
+          )}
+          {visitedAssistant && (
+            <Assistant key={source} source={source} active={page === 6} go={viewAnswer} open={open} />
+          )}
+        </div>
+      </main>
+      {toast && !id && (
+        <div className="toast card" role="status">
+          <button
+            className="plain"
+            onClick={() => {
+              changeSource(toast.source)
+              open(toast.id)
+            }}
+          >
+            <Bell className={toast.route === 'Review' ? 'warn' : 'bad'} />
+            <div>
+              {toast.route} · {toast.id}
+              <small>{sourceNames[toast.source]} · Open investigation</small>
+            </div>
+          </button>
+          <button className="plain" aria-label="Dismiss" onClick={() => notify(null)}>
+            <X />
+          </button>
+        </div>
+      )}
+      {id && (
+        <Investigation
+          key={source + id}
+          id={id}
+          source={source}
+          initialTab={0}
+          close={() => open('')}
+          changed={() => refresh((v) => v + 1)}
+        />
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

@@ -1,0 +1,93 @@
+.dag {
+  position: relative;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--dim) 30%, transparent) 0.8px, transparent 1px)
+      center/16px 16px,
+    var(--bg);
+}
+.dag > svg {
+  display: block;
+  pointer-events: none;
+}
+.dag > p {
+  padding: 12px;
+}
+.dag .step {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--surface);
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--line) 68%, var(--muted));
+}
+.step-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 610;
+  margin-bottom: 3px;
+}
+.step-name svg {
+  color: var(--green);
+}
+.dag .step[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--tint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 12%, transparent);
+}
+.dag .step:focus-visible,
+.dag .step:hover {
+  border-color: var(--green);
+}
+.dag .step small {
+  font-size: 11px;
+}
+.dag-details {
+  padding: 0 2px 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.dag-details strong {
+  font-weight: 620;
+  font-size: 14px;
+}
+.dag-details p {
+  margin: 6px 0 10px;
+  color: var(--soft);
+}
+.dag-neighbors {
+  gap: 8px 28px;
+}
+.dag-links {
+  gap: 6px;
+}
+.dag-links > small {
+  margin-right: 3px;
+}
+.dag-links button {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.dag-links button svg {
+  color: var(--green);
+  width: 12px;
+  height: 12px;
+}
+@media (max-width: 760px) {
+  .dag .step {
+    gap: 3px;
+  }
+  .step-name {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .dag-details p {
+    font-size: 12px;
+  }
+}

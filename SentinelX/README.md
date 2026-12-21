@@ -1,33 +1,180 @@
-# SentinelX AI | The Outliers
-Detect. Connect. Investigate. Adapt.
+# SentinelX · Fraud operations
 
-WCE Hackathon 2027 · PTVA · Team and requested specification in docs/brief.md. The brief is a roadmap. This delivery implements the local demo track.
+A local investigation workspace for the supplied **Fraud_detection.csv**. The dashboard reads scores, cases, connections and explanations from FastAPI. The API runs a single ordered Kafka consumer, a calibrated XGBoost model and a SQLite review store. Prometheus collects metrics and Grafana displays them.
 
-## Present the demo
-Open SentinelX.html in Chrome or Edge. No credentials or internet required. Use synthetic data only. Start with a red alert, select a graph node and examine its timeline. Open Explainable AI, create a case, review the evidence under Human Feedback and submit remarks. Return to the case to export JSON. Compare seasonal and suspicious activity with the simulator. Import datasets/sample.csv under Dataset Management for an independent scoring exercise. This 300-row extract has no preceding history and scores may differ. Reload to restore the full synthetic data. Browser storage holds built-in cases and reviews only. Imported records and their cases disappear on reload. No payment actions are taken.
+**Choose a dataset before starting.** Place your authorized `Fraud_detection.csv` beside `start.py`. This public repository excludes the original 50,000 payments and screenshots of individual records.
 
-## Development on Windows
-From the extracted SentinelX folder with Node 22.12+ and Python 3.12 installed, run in PowerShell
+For a quick demo on a fresh checkout, run `Copy-Item .\datasets\sample.csv .\Fraud_detection.csv` in PowerShell from this directory. The sample contains 45 fictional payments. The training results, historical totals and full test suite below refer to the original dataset. Use the included model for the demo.
 
-    cd frontend
-    npm ci
-    npm test
-    npm run dev
+## Run on Windows
 
-Open http://localhost:5173. To rebuild the standalone page run npm run build then python ../build.py in frontend. Output appears one level above SentinelX.
+Install Python 3.12, Node 22.12+ and Docker Desktop with Linux containers. The saved model runs on CPU. Retraining defaults to NVIDIA CUDA. On a CPU-only machine with no saved model, run `.\.venv\Scripts\python.exe -m ml_engine.train --device cpu` after installing the dependencies and before starting the app. Start Docker Desktop. From this directory in PowerShell, run the following for a new checkout.
 
-Optional API in a second terminal from SentinelX
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe start.py
+```
 
-    python -m venv .venv
-    .\.venv\Scripts\python -m pip install -r requirements.txt
-    .\.venv\Scripts\python -m uvicorn backend.main:app --host 127.0.0.1
+For a configured checkout, just run `.\.venv\Scripts\python.exe start.py`. This starts the containers and serves the dashboard at [localhost:8000](http://127.0.0.1:8000). It builds missing frontend assets and trains missing model files. After editing the UI, run `.\.venv\Scripts\python.exe build.py` to refresh the build. For hot reload, use `npm.cmd --prefix frontend run dev` alongside the API.
 
-See http://127.0.0.1:8000/docs. To enable API enrichment put VITE_API_URL=http://127.0.0.1:8000 in frontend/.env.local and restart Vite. Drift p-values and performance enrichments use the API. Core scoring and graph rendering stay in-browser. Optional Gemini topics use synthetic numerical evidence only. Set GEMINI_API_KEY and GEMINI_MODEL in the backend process environment before startup to enable outgoing requests. Never place secrets under frontend. Without configuration, responses use local summaries. Gemini was not tested with credentials.
+| Local tool | Use |
+| --- | --- |
+| [Dashboard](http://127.0.0.1:8000) | Investigate payments, run a replay, inspect the model |
+| [API docs](http://127.0.0.1:8000/docs) | Inspect schemas or submit a test payment |
+| [Pipeline metrics](http://127.0.0.1:8000/metrics) | Check the Prometheus exposition |
+| [Prometheus](http://127.0.0.1:9090/alerts) | Inspect alerts and scrape health |
+| [Grafana](http://127.0.0.1:3000/d/sentinelx) | View the fraud operations dashboard and DAG metrics |
 
-Run python -m tests.api_check from the root with dependencies installed. For the standalone test install playwright and its Chromium browser, then run python SentinelX/tests/check.py from the parent folder containing the HTML. CHROMIUM can specify an executable.
+Stop the foreground server with Ctrl+C, then run `docker compose stop`. The SQLite database in `runtime/sentinelx.db` and Docker volumes survive a restart. Kafka may take a minute to reassign its partitions after an abrupt shutdown. Use a single API worker. The local history, scoring, simulator and case tools can also run without Docker using `KAFKA_ENABLED=false` in `.env`.
 
-## Model and data dictionary
-Run python ml_engine/train.py from SentinelX to regenerate bundled assets. Seed 14, 13,533 artificial payments, no public BankSim data. Days 0–99 train, 100–119 select threshold by F1, 120–179 evaluate once. Threshold 68. RF scores are uncalibrated. BankSim compatibility covers CSV layout only. Units have no assigned currency. Simulation day step orders records. Customer and merchant are relationship keys. Amount and one-hot category enter the forest alongside step, customer count on prior seven days, amount divided by that period's mean (neutral 1 without a usable mean), and whether the merchant is new to that customer. Same-day events are excluded. Age, gender and postal fields are ignored. Fraud is the evaluation label only. Synthetic labels drive controlled seasonal replay selection. Tree SHAP is precomputed for bundled data. Imports use path deltas. Category values outside the seven training strings receive no category indicator. Do not infer real banking performance.
+## First investigation
 
-## Scope and safety
-The local demo is single-user. No login, hosted storage, live access control, retraining or production deployment. Never expose this API publicly. The optional SQL migration is untested against a hosted project and is not wired to the UI. It restricts client writes to assigned reviews. Administrative writes require a trusted service. Prometheus config targets the local service, not offline UI actions. Grafana provisioning, a complete API for cases/imports, additional features, full statistical monitoring and all production controls in the brief remain future work. Graph previews sample connected payments. KS review threshold is illustrative. Batch predictions on the optional API use fixed synthetic history. Browser imports build their own history. Large imports may temporarily block the UI. Custom CSS supplies the interface.
+1. Choose **CSV history** for all 50,000 scored payments. The overview starts with the last 30 days. Choose 90 days for the full dataset. The review queue counts pending investigations across the selected source.
+2. Select **Replay stream** to send March payments over Kafka. January and February supply the initial transaction history. Pause and resume from the saved position. Change playback speed under **Data & replay**.
+3. Open a row. **Evidence** shows the signed Tree SHAP contributions for that payment. **Connections** shows earlier payments linked by customer, account, recipient and device. Select a node to browse its recent connections.
+4. Record a decision and notes in **Review**. A reviewer can keep a case open or close it as likely legitimate or suspicious. Reviews remain separate from training labels. Export the case from the investigation panel.
+5. [**Pipeline DAG**](http://127.0.0.1:8000/#pipeline) shows the processing stages, failures, timing and amount drift. Select a stage to follow its inputs and outputs. Switch to **Kafka live** to view new external events. The live stream starts with empty history and remains independent of the March replay.
+
+## Connected entity graph
+
+Open [Entity graph](http://127.0.0.1:8000/#graph) or choose **Connections** inside a payment. Pick a payment from the list or enter its ID. Drag nodes to reposition them, drag the background to pan, scroll to zoom, and use the reset control to restore the view. Select a node to inspect its details and follow a linked payment.
+
+The NetworkX graph uses customer, account, device and recipient identifiers. It stays within the selected source and includes only earlier payments. A payment shared through several entities contributes once to the overall count. The view shows up to 12 earlier payments and six additional identifiers. The root's counts cover all matching earlier payments. Secondary identifiers report counts for the visible sample. Red circles indicate model alerts, green circles indicate routine payments and squares represent shared identifiers. A shared identifier alone cannot establish a fraud ring.
+
+## Training cases and authorized retraining
+
+Open [Training cases](http://127.0.0.1:8000/#training). The server automatically saves a **pending** example when a new Kafka live payment is flagged or has a channel, payment type, device type and spending category combination absent from January training. This rule can surface unusual low-score payments. It does not assign a fraud label. An authorized reviewer can also enter a live payment ID to nominate a missed case. The library excludes preview events, CSV history, replay events and transaction IDs already in the historical dataset. Repeated delivery cannot create a second example.
+
+1. On a fresh installation, run `.\.venv\Scripts\python.exe -m ml_engine.access` to create a private operator key if needed. Open `%LOCALAPPDATA%\SentinelX\training.key` locally. This credential is separate from the Gemini key. Keep it out of chat, source control and screenshots.
+2. Enter the key in **Unlock library**. The browser keeps it in page memory. Leaving the page, selecting **Lock**, or waiting ten minutes after loading the library clears access. Every protected API call checks the key on the server.
+3. Select a payment, inspect its connections and verify the outcome independently. Enter the reviewer and supporting evidence. Choose **Confirmed fraud**, **Confirmed legitimate** or **Exclude from training**. Reopen a reviewed case to withdraw its label from subsequent training runs. The system records each decision and revision. Ordinary review notes cannot approve training labels.
+4. To train a separate CUDA candidate later, run the following command from the project folder. It prompts for the private training key.
+
+```powershell
+.\.venv\Scripts\python.exe -m ml_engine.train --include-approved --device cuda
+```
+
+The command uses January examples plus a snapshot of the currently approved live examples with their original scoring features. It leaves the active model unchanged and writes an uncalibrated candidate and report to `runtime/candidates/<timestamp>/`. Calibrate and evaluate the candidate on independent, later outcomes before deployment. The regular training command uses the historical CSV only.
+
+This is a local, single-operator authorization model. Possession of the key grants review and candidate-training access. The reviewer name is self-reported. The case API checks the key, while local database and key files rely on operating system permissions. Keep the service bound to localhost.
+
+## Gemini assistant
+
+Select **Ask assistant** in the top bar or open [Gemini assistant](http://127.0.0.1:8000/#assistant). In a payment investigation, select **Ask assistant** to ask about that payment. Choose a starter question to send it immediately, or type your own and press Enter. Shift+Enter adds a line.
+
+Answers start in everyday language. Comparisons, trends and risk drivers can include a chart. Select **View data (JSON)** to see the source, dates or payment ID, exact figures and any chart values. Use **Copy JSON** or **Download JSON** to save those figures. Asking for JSON opens the data automatically. Add “JSON only” to show just the data or “no chart” to skip the graph.
+
+| Try this question | Result |
+| --- | --- |
+| How many payments are pending review? | A count and a link to the review queue |
+| Which channel had the most alerts? | The leading channel and a bar chart |
+| Give me that in JSON only | The exact figures from the previous response |
+| How did daily payment volume change over the last 14 days? | A summary and a line chart |
+| Draw a pie chart of fraud vs legitimate transactions | The CSV label split |
+| Why was TX65686104 flagged? | A risk explanation and a link to the payment |
+| Which factors raised or lowered the risk? | Signed SHAP contributions in the payment's assistant |
+
+![Channel comparison with plain-language answer and JSON controls](docs/assistant.png)
+
+Use Back and Forward to move between dashboard sections. The main chat keeps up to 20 turns while you browse. Changing sources, reloading the page or selecting **New chat** clears that conversation. A payment's chat stays in its investigation panel.
+
+The API accepts `POST /api/assistant/chat` with a `message`, a `source` of `history`, `live` or `replay`, and optional `days`, transaction `key` and `previous_question`. The API retains its `sentinelx.cdm.v1` response format for integrations. The dashboard displays the answer and exports a smaller JSON object with the relevant context, `data` and optional `series`. The assistant uses local figures and cannot change cases or authorize payments.
+
+### Enable Gemini
+
+1. Open `%LOCALAPPDATA%\SentinelX\gemini.env` in a text editor on Windows. On a new machine, create the folder and file under your own profile. The backend uses `~/.config/SentinelX/gemini.env` when `LOCALAPPDATA` is absent.
+2. Paste your key immediately after `GEMINI_API_KEY=` and save the file. The second line selects [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). Keep the key private. This file contains plaintext and belongs outside the repository and frontend.
+
+```dotenv
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.1-flash-lite
+```
+
+3. If an older server is running, stop it once and start the updated API with `.\.venv\Scripts\python.exe start.py`. Refresh the [assistant](http://127.0.0.1:8000/#assistant). Later edits to the private file are read on subsequent requests. An explicit `GEMINI_API_KEY` in the process environment or project `.env` overrides the private file and uses `GEMINI_MODEL` from the environment. An explicitly empty key disables Gemini.
+4. [Assistant configuration status](http://127.0.0.1:8000/api/assistant/status) reports whether both settings are present and formatted correctly. The provider shown on each answer confirms whether Gemini responded. With Gemini enabled, the server sends a masked question and selected evidence to Google. Keep private information out of the question. Review notes and raw payment records stay local.
+
+Without credentials, or if Gemini fails validation, **Local evidence** provides rule-based answers. A dashboard served by a pre-upgrade API supports a smaller set of read-only summaries, CSV label counts, payment evidence and charts until the API restarts. Run `.\.venv\Scripts\python.exe build.py` to regenerate the aggregate label counts with the UI. Live and replay predictions have no verified fraud labels.
+
+## Scoring and review policy
+
+The CSV contains 1,000 fraud labels and 49,000 legitimate payments. The source spans January through March 2025. Amounts are in INR and times are normalized to IST. The original brief in [docs/brief.md](docs/brief.md) describes the earlier roadmap. This version uses the supplied schema throughout.
+
+| Probability | Default routing | Action |
+| --- | --- | --- |
+| Below 3% | Routine | Store the prediction |
+| 3% to below 12.4% | Review | Open a case and publish a review event for lower suspicion |
+| 12.4% or above | High risk | Open a high-risk case and publish a review event |
+
+The 3% floor is a configurable workload choice, slightly above the dataset's 2% fraud rate. The high threshold comes from validation F1. Copy `.env.example` to `.env` and adjust `REVIEW_FLOOR` or `HIGH_THRESHOLD` as fractions, then restart the API. A zero floor sends every lower score to human review. Historical routes refresh when thresholds change. Previously recorded stream decisions retain their original route. No transaction is blocked or confirmed as fraud automatically.
+
+### Model evaluation
+
+Run `.\.venv\Scripts\python.exe -m ml_engine.train --device cuda` from the project root. The default is CUDA. The trainer checks the device and GPU histogram updater after each fit and stops before replacing the saved model if XGBoost falls back to CPU. To deliberately train on CPU, pass `--device cpu`. Validation, logistic calibration, inference and Tree SHAP run on CPU.
+
+The trained booster is in `models/xgboost.ubj`. The report in `models/model.json` records each candidate's training device, updater and validation score. A previous booster and calibration are saved in `models/archive/<version>` when the model changes so earlier stream events keep their original explanations. Restart the API after training to load the new model. **Model insights** shows the training device of the loaded model.
+
+The trainer derives behavioral features from earlier events only. The code ignores the supplied rolling summaries and labels at inference. Device, recipient and customer IDs are history keys. Model inputs include payment velocity, gaps, prior users of a device, channel, amount relative to past spending and new devices away from home.
+
+| Time period | Rows | Purpose |
+| --- | ---: | --- |
+| January | 17,360 | Train four XGBoost candidates and fit the category vocabulary |
+| February 1–14 | 7,766 | Calibrate scores with logistic regression on the raw model margin |
+| February 15–28 | 7,665 | Select by average precision and set the upper threshold |
+| March | 17,209 | Evaluate on later payments |
+
+All four candidates trained on CUDA. The selected model has 230 trees of maximum depth 3 and positive class weight 3. March average precision was 0.2946 and ROC AUC was 0.7711. The table uses original thresholds and counts fraud labels, independent of reviewer decisions.
+
+| March rule | Detected | False alerts | Missed | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| High risk only | 99 | 161 | 251 | 38.1% | 28.3% |
+| Both queues | 187 | 1,746 | 163 | 9.7% | 53.4% |
+
+The lower band adds 88 detections and 1,585 false alerts. Set the floor with available review capacity in mind. These estimates describe the supplied CSV only. January and February scores in the dashboard include development data. Live performance needs independently verified outcomes.
+
+XGBoost computes exact Tree SHAP values with `pred_contribs=True`. Calibration scales each contribution and adjusts the base term. Applying the sigmoid to the base plus all contributions reproduces the estimated probability. Displayed contributions use log odds. The optional text assistant uses local evidence by default. Setting both Gemini environment variables enables external summaries of derived evidence.
+
+## Streaming and observability
+
+Open [Pipeline DAG](http://127.0.0.1:8000/#pipeline) and select a stage to inspect its inputs, outputs, counts and latest result. The graph reads dependencies and counters from `/api/health` and updates every two seconds. Stage totals cover live and replay traffic since API startup. CSV history is separate.
+
+The scoring worker in `backend/pipeline.py` validates the directed acyclic graph before consuming Kafka events. Missing dependencies, duplicate edges and cycles prevent startup. The ordered consumer processes each group of ready stages serially. Route and Tree SHAP depend on the same score. Persist requires both to finish. Duplicate payments stop at Validate. If a stage fails, remaining stages are marked skipped and processing stops for that attempt.
+
+```text
+                                +-> Route -----+
+Kafka -> Validate -> History -> XGBoost          +-> Persist -> Kafka outputs
+                                +-> Tree SHAP -+
+```
+
+Send one JSON payment at a time to `POST /api/stream` or to the single-partition topic `sentinelx.transactions` on `127.0.0.1:9092`. The same raw fields are used for both. The API returns HTTP 202 on broker acknowledgment. Poll `GET /api/transactions/{id}?source=live` for the result. A sample row can be submitted to a fresh local live stream with the following command.
+
+```powershell
+$payment = Import-Csv .\datasets\sample.csv | Select-Object -First 1
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/stream -ContentType application/json -Body ($payment | ConvertTo-Json)
+```
+
+Send payments in nondecreasing timestamp order with unique IDs within each source. Re-delivery of identical data is safe. Malformed, late and conflicting events go to `sentinelx.rejected` with a reason and input offset. Each accepted event results in a `sentinelx.scored` message. Both flagged routes also produce a `sentinelx.review` event. The dashboard polls every two seconds and shows the latest new review notice. All pending cases remain in the queue. Replay input uses `sentinelx.replay`.
+
+The SQLite transaction saves the score, case status and outgoing messages together. The worker acknowledges output delivery before committing the input offset. Kafka outputs are at least once. Downstream consumers should deduplicate by topic and `event_id`. Kafka retention is configured for 48 hours. The live and replay histories rebuild from SQLite on startup.
+
+`POST /api/predict` previews a payment against live history without recording it. `POST /api/predict/batch` and the CSV upload use their own chronological history. The simulator compares both scenarios from the same empty starting history. Neither preview nor simulation publishes alerts.
+
+Prometheus scrapes the API every five seconds. Grafana charts successful stage counts, p95 duration and failed or skipped stages using `sentinel_stage_total` and `sentinel_stage_seconds_bucket`. A skipped stage can follow a duplicate or an upstream failure. Alert rules cover missing API scrapes, Kafka disconnects, delayed delivery, live review backlog and amount drift. The drift statistic compares February with up to the last 2,000 payments after at least 30 observations. Grafana has a provisioned local viewer dashboard. No external notification destination is configured.
+
+## Checks
+
+```powershell
+.\.venv\Scripts\python.exe build.py
+.\.venv\Scripts\python.exe -m tests.api_check
+.\.venv\Scripts\python.exe -m tests.assistant_check
+.\.venv\Scripts\python.exe -m tests.kafka_check
+.\.venv\Scripts\python.exe -m tests.learning_check
+.\.venv\Scripts\python.exe -m pip install playwright
+.\.venv\Scripts\python.exe -m playwright install chromium
+$env:TEST_KAFKA = "1"
+.\.venv\Scripts\python.exe -m tests.check
+```
+
+The learning check exercises authorization, case persistence and CUDA candidate training with temporary data. The Kafka checks require the local broker. They use unique temporary topics and isolated databases. Omit `TEST_KAFKA` for UI checks without a broker. The UI suite exercises five viewport widths, case notes, related entities, search, CSV preview, scenarios, replay and notifications.
+
+**Local prototype only.** Only training case operations require an operator key. The rest of the dashboard API is unauthenticated, the broker is single-node and local records are stored unencrypted. Use authorized demonstration data on localhost. The optional Supabase schema is separate from this SQLite workflow. There is no automatic retraining or external payment action.
