@@ -10,6 +10,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 from ml_engine.access import authorized
+from ml_engine.database import connect, database_url
 from ml_engine.features import ROOT, History, dataset, encode
 from ml_engine.train import classifier, training_backend
 
@@ -18,10 +19,15 @@ def train_approved(token, device="cuda", db_path=None, out=None):
     if not authorized(token):
         raise PermissionError("A valid training key is required.")
     load_dotenv(ROOT / ".env")
-    database = Path(db_path or os.getenv("SENTINEL_DB", ROOT / "runtime/sentinelx.db"))
-    if not database.is_file():
-        raise ValueError("Start the dashboard to create the training case library.")
-    db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    url = database_url() if db_path is None else ""
+    if url:
+        db = connect(url, read_only=True)
+    else:
+        database = Path(db_path or os.getenv("SENTINEL_DB", ROOT / "runtime/sentinelx.db"))
+        if not database.is_file():
+            raise ValueError("Start the dashboard to create the training case library.")
+        db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
     try:
         rows = db.execute("""SELECT c.features, c.decision
           FROM training_cases c JOIN payments p ON p.source='live' AND c.id=p.id
@@ -44,9 +50,9 @@ def train_approved(token, device="cuda", db_path=None, out=None):
         examples.append(encode(hist.features(p)))
         labels.append(y)
         hist.observe(p)
-    for features, decision in rows:
-        examples.append(json.loads(features))
-        labels.append(int(decision == "Fraud"))
+    for row in rows:
+        examples.append(json.loads(row["features"]))
+        labels.append(int(row["decision"] == "Fraud"))
     columns = sorted({name for row in examples for name in row})
     matrix = np.asarray([[row.get(k, 0) for k in columns] for row in examples], dtype=np.float32)
     current = json.loads((ROOT / "models/model.json").read_text(encoding="utf-8"))
@@ -57,8 +63,8 @@ def train_approved(token, device="cuda", db_path=None, out=None):
         "status": "Awaiting independent calibration and validation",
         "base_version": current["version"],
         "training": training_backend(model, device),
-        "approved_fraud": sum(y == "Fraud" for _, y in rows),
-        "approved_legitimate": sum(y == "Legitimate" for _, y in rows),
+        "approved_fraud": sum(row["decision"] == "Fraud" for row in rows),
+        "approved_legitimate": sum(row["decision"] == "Legitimate" for row in rows),
         "examples": len(labels),
         "columns": columns,
     }

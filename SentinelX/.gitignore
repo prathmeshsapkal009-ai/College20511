@@ -34,3 +34,6 @@ Thumbs.db
 *.sqlite*
 /private/
 /deploy/private/
+database.url
+*.crt
+*.pem

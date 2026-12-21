@@ -10,6 +10,7 @@ from scipy.stats import ks_2samp
 
 from backend import learning
 from backend import pipeline as ml
+from ml_engine.database import NOTE_FIELDS, PAYMENT_FIELDS, Postgres, database_url
 from ml_engine.features import ROOT, History, Payment, dataset, encode
 
 SOURCES = ("history", "live", "replay")
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS outbox(
 CREATE TABLE IF NOT EXISTS metadata(version TEXT);
 """
 FIELDS = "id,ts,customer,account,recipient,device,amount,channel,category,probability,route,status,model"
-INSERT = "INSERT INTO payments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+INSERT = f"INSERT INTO payments ({PAYMENT_FIELDS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 
 
 def record(source, p, x, prob, label=None):
@@ -60,10 +61,18 @@ class Store:
         default = ROOT / "runtime" / "sentinelx.db"
         default.parent.mkdir(exist_ok=True)
         self.lock = RLock()
-        self.db = sqlite3.connect(path or os.getenv("SENTINEL_DB", default), check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA + learning.SCHEMA)
+        url = database_url() if path is None else ""
+        self.postgres = bool(url)
+        if self.postgres:
+            self.db = Postgres(url)
+            legacy = os.getenv("SENTINEL_IMPORT_SQLITE")
+            if legacy:
+                self.db.import_legacy(legacy)
+        else:
+            self.db = sqlite3.connect(path or os.getenv("SENTINEL_DB", default), check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.executescript(SCHEMA + learning.SCHEMA)
         self.training_patterns = set()
         self.histories = {"live": History(), "replay": History()}
         self.replay = []
@@ -76,7 +85,7 @@ class Store:
             for row in self.db.execute(
                 "SELECT payload FROM payments WHERE source=? ORDER BY rowid", (source,)
             ):
-                history.observe(Payment.model_validate_json(row[0]))
+                history.observe(Payment.model_validate_json(row["payload"]))
             latest = self.query(
                 "SELECT id,source,route FROM payments WHERE source=? AND route!='Routine' ORDER BY ts DESC LIMIT 1",
                 (source,),
@@ -98,9 +107,11 @@ class Store:
 
         def save():
             prob = ml.predict([x for _, x, _ in batch])
-            self.db.executemany(
-                INSERT, (record("history", p, x, v, y) for (p, x, y), v in zip(batch, prob))
-            )
+            rows = (record("history", p, x, v, y) for (p, x, y), v in zip(batch, prob))
+            if self.postgres:
+                self.db.copy_rows("payments", rows)
+            else:
+                self.db.executemany(INSERT, rows)
             batch.clear()
 
         with self.db:
@@ -138,7 +149,7 @@ class Store:
         row = self.db.execute(
             "SELECT payload FROM payments WHERE source=? AND id=?", (source, p.transaction_id)
         ).fetchone()
-        if row and row[0] != p.model_dump_json():
+        if row and row["payload"] != p.model_dump_json():
             raise ValueError("Transaction ID reused with different data")
         return row is not None
 
@@ -190,7 +201,7 @@ class Store:
             if not result.rowcount:
                 return False
             self.db.execute(
-                "INSERT INTO notes VALUES(?,?,?,?,?,?)",
+                f"INSERT INTO notes ({NOTE_FIELDS}) VALUES(?,?,?,?,?,?)",
                 (
                     source,
                     key,

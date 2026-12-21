@@ -173,6 +173,12 @@ export function Monitoring({ h, s }: { h: Health; s: Summary }) {
             <i />
             Kafka {stream.ready ? 'connected' : 'offline'}
           </span>
+          {h.database && (
+            <span className="tag good">
+              <Database size={14} />
+              {h.database}
+            </span>
+          )}
           <small className="push">This API session · all streams</small>
         </div>
         <p>Choose a stage to see its inputs and outputs. Arrows show which steps must finish first.</p>

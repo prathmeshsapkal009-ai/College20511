@@ -1,0 +1,13 @@
+# Use after windows-localhost.ps1. Public deployments retain automatic HTTPS.
+services:
+  gateway:
+    environment:
+      LOCAL_TLS: tls /etc/caddy/tls/localhost.crt /etc/caddy/tls/localhost.key
+    volumes:
+      - ./localhost-redirect.caddy:/etc/caddy/localhost-redirect.caddy:ro
+      - type: bind
+        source: ${SENTINEL_PRIVATE_DIR}/tls
+        target: /etc/caddy/tls
+        read_only: true
+        bind:
+          create_host_path: false

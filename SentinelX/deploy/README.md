@@ -1,6 +1,6 @@
 # Deploy SentinelX on one Linux VM
 
-The deployment runs one FastAPI worker, one Kafka broker, Prometheus, Grafana and a Caddy HTTPS gateway. It uses the saved CPU inference model. Keep CUDA training on a separate GPU machine. This setup is intended for a single trusted analyst and a demonstration or pilot. Use fictional data for a public demonstration.
+The deployment runs one FastAPI worker, one Kafka broker, Supabase Postgres 17, Prometheus, Grafana and a Caddy HTTPS gateway. It uses the saved CPU inference model. Keep CUDA training on a separate GPU machine. This setup is intended for a single trusted analyst and a demonstration or pilot. Use fictional data for a public demonstration.
 
 ## Prepare the host once
 
@@ -23,6 +23,8 @@ Setup refuses to overwrite an existing private directory. The owner-only directo
 | `settings/training.key` | Separate key for case decisions and authorized candidate training. |
 | `settings/gemini.env` | Optional. Edit privately on the server to enable Gemini. Leave the key blank for local answers. |
 | `Fraud_detection.csv` | Read-only input to the API. The build never consumes the dataset. |
+| `postgres.env` | Private credentials used to initialize the local Supabase database. |
+| `database.url` | Restricted PostgreSQL connection for the API. Keep it out of the browser, Git and CI logs. |
 | `deploy.env` | Hostname, port bindings and private directory location. |
 
 ## Enable deployment from GitHub
@@ -54,15 +56,36 @@ docker compose -p sentinelx-prod --env-file private/deploy.env -f "releases/$rev
 python3 "releases/$revision/deploy/verify.py"
 ```
 
-If verification fails after an upgrade, the activation script attempts to restore the previous release. To restore a retained revision manually, use `bash ~/sentinelx/releases/<full-sha>/deploy/activate.sh <full-sha>` with its image still on the VM. This changes the running software only. Keep encrypted backups of the private directory and persistent data before upgrades. For a consistent SQLite copy, run the following from the same shell as the checks.
+If verification fails after an upgrade, the activation script attempts to restore the previous release. To restore a retained revision manually, use `bash ~/sentinelx/releases/<full-sha>/deploy/activate.sh <full-sha>` with its image still on the VM. This changes the running software only. Keep encrypted backups of the private directory and persistent data before upgrades. The old SQLite file is a snapshot from before the switch. Run PostgreSQL backups after the switch.
+
+## Supabase Postgres storage
+
+The deployed stack uses the official `supabase/postgres` image on a private Docker network. It publishes no database port. There is no dependency on a hosted project or public API key. The API uses one serialized database session under the scoring lock. Payments, explanations' input vectors, review notes, training decisions, the audit trail and outgoing events are stored in the `sentinelx` schema. Row-level security is enabled on all six tables. The server login has limited grants and cannot bypass row-level security, edit the audit trail or give anonymous clients access.
+
+The first start creates the database roles and schema via `deploy/db/schema.sql` and `deploy/db/login.sql`. A previous deployment with `/app/runtime/sentinelx.db` is imported in a single transaction into empty tables. The import checks counts before committing and preserves record order. The SQLite file remains in the runtime volume. After migration the app reads and writes PostgreSQL only. For an existing private directory, `python3 deploy/database.py` creates the new credentials once. The Windows and VM launchers already include this step.
+
+From the VM shell configured above, save a consistent database backup inside the private directory.
 
 ```bash
 umask 077
-docker compose -p sentinelx-prod --env-file private/deploy.env -f "releases/$revision/deploy/compose.yaml" exec -T app python -c \
-  'import sqlite3; sqlite3.connect("/app/runtime/sentinelx.db").backup(sqlite3.connect("/tmp/cases.db"))'
-docker compose -p sentinelx-prod --env-file private/deploy.env -f "releases/$revision/deploy/compose.yaml" cp app:/tmp/cases.db "private/cases-$(date +%Y%m%d-%H%M%S).db"
+docker compose -p sentinelx-prod --env-file private/deploy.env -f "releases/$revision/deploy/compose.yaml" exec -T database pg_dump -U postgres -d postgres -n sentinelx -Fc > "private/sentinelx-$(date +%Y%m%d-%H%M%S).dump"
 ```
 
-Keep the SQLite snapshot, original CSV and training key on authorized machines only. For offline training use the matching code and set `SENTINEL_DB` to the snapshot path. The operator key must match the training machine's private key file. Train and validate a candidate independently before changing the active model.
+For Windows, run the following from the project directory. Docker copies the binary file without PowerShell text conversion.
 
-The `sentinelx-prod` Docker volumes hold SQLite, Kafka, Grafana, Prometheus, and TLS state. Avoid `down -v` on the VM. The broker and SQLite are single-node. There is no automatic failover, per-person identity management, or off-host backup service. Protect disks and backups, budget for brief downtime on releases, and review access controls before handling real payments.
+```powershell
+docker exec sentinelx-local-database-1 pg_dump -U postgres -d postgres -n sentinelx -Fc -f /tmp/sentinelx.dump
+docker cp sentinelx-local-database-1:/tmp/sentinelx.dump "$HOME\sentinelx\private\sentinelx-$(Get-Date -Format yyyyMMdd-HHmmss).dump"
+```
+
+For offline training on a GPU machine, use a private PostgreSQL session reachable from the trainer. Set `SENTINEL_DATABASE_URL_FILE` to the path of its restricted connection file. Keep the original CSV and matching training key on the authorized machine. The approved-case trainer opens a read-only session and still requires the separate operator key. The database hostname `database` resolves inside Compose only. The Windows development server continues to support an explicit SQLite snapshot via `SENTINEL_DB` when no PostgreSQL URL is configured.
+
+### Optional managed Supabase project
+
+For the standalone API or trainer, apply `deploy/db/schema.sql` to a dedicated Supabase project after inspecting it. Enable login on `sentinelx_app` with a new private credential. Keep the schema outside the exposed Data API schemas. Use a [direct or session pooler PostgreSQL connection](https://supabase.com/docs/guides/database/connecting-to-postgres) in `SENTINEL_DATABASE_URL_FILE`, with `sslmode=verify-full` and the matching trusted CA. Do not use a transaction pooler because the app sets session options. Starting the API seeds the selected database with transaction history. Only point it at a project authorized to hold that data.
+
+### Windows localhost certificate
+
+The Windows launcher uses a dedicated DNS-only server certificate valid for one year. To renew, move the existing private `tls` directory to a secure backup location and run the launcher again. Remove only the old certificate by its recorded thumbprint in Current User ? Trusted Root Certification Authorities. The public VM uses automatic Caddy HTTPS independently. A first-time Windows trust prompt requires approval by the signed-in user.
+
+The Docker volumes hold Postgres, Kafka, Grafana, Prometheus and TLS state. Avoid `down -v` on a deployment. The broker and Postgres are single-node. There is no automatic failover, per-person identity management or off-host backup service. Protect disks and backups, budget for brief downtime on releases, and review access controls before handling real payments.

@@ -18,6 +18,9 @@ activate() {
     local compose=(docker compose -p sentinelx-prod --env-file "$root/private/deploy.env" -f "$dir/compose.yaml")
     export SENTINEL_IMAGE="sentinelx-app:$id"
     docker image inspect "$SENTINEL_IMAGE" >/dev/null || return 1
+    if [[ -f "$dir/database.py" ]]; then
+        python3 "$dir/database.py" --private-dir "$root/private" || return 1
+    fi
     "${compose[@]}" config --quiet || return 1
     "${compose[@]}" run --rm -T --no-deps gateway caddy validate --config /etc/caddy/Caddyfile || return 1
     "${compose[@]}" up -d --wait --wait-timeout 360 || return 1

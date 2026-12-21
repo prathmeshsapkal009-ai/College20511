@@ -303,14 +303,14 @@ GROUPS = {
 }
 MEASURES = {
     "payments": ("count(*)", "count"),
-    "alerts": ("sum(route!='Routine')", "count"),
-    "fraud labels": ("sum(label=1)", "count"),
-    "fraud rate": ("100.0*avg(label=1)", "%"),
-    "alert rate": ("100.0*avg(route!='Routine')", "%"),
+    "alerts": ("count(*) FILTER (WHERE route!='Routine')", "count"),
+    "fraud labels": ("count(*) FILTER (WHERE label=1)", "count"),
+    "fraud rate": ("avg(CAST(CASE WHEN label=1 THEN 100 ELSE 0 END AS double precision))", "%"),
+    "alert rate": ("avg(CAST(CASE WHEN route!='Routine' THEN 100 ELSE 0 END AS double precision))", "%"),
     "average risk": ("100.0*avg(probability)", "%"),
-    "high risk": ("sum(route='High risk')", "count"),
-    "pending reviews": ("sum(status IN ('Pending','Investigating'))", "count"),
-    "review band": ("sum(route='Review')", "count"),
+    "high risk": ("count(*) FILTER (WHERE route='High risk')", "count"),
+    "pending reviews": ("count(*) FILTER (WHERE status IN ('Pending','Investigating'))", "count"),
+    "review band": ("count(*) FILTER (WHERE route='Review')", "count"),
     "total amount": ("sum(amount)", "INR"),
     "average amount": ("avg(amount)", "INR"),
     "customers": ("count(distinct customer)", "count"),
@@ -400,8 +400,8 @@ def aggregate(q, text, store):
         else:
             reply.evidence["channel"] = selected[0]
     total = store.query(
-        f"""SELECT count(*) n,{sql} val, sum(route!='Routine') alerts,
-        sum(route='High risk') high, sum(status IN ('Pending','Investigating')) pending
+        f"""SELECT count(*) n,{sql} val, count(*) FILTER (WHERE route!='Routine') alerts,
+        count(*) FILTER (WHERE route='High risk') high, count(*) FILTER (WHERE status IN ('Pending','Investigating')) pending
         FROM payments WHERE {where}""",
         params,
     )[0]
@@ -440,8 +440,15 @@ def aggregate(q, text, store):
         reply.limitations.append("Alerts are model predictions. They do not confirm fraud.")
     if group or wants_chart(q.message):
         group = group or ("route" if "pie" in text and field == "payments" else "day")
+        expression = GROUPS[group]
+        if store.postgres:
+            expression = {
+                "city": "payload::jsonb ->> 'transaction_city'",
+                "payment type": "payload::jsonb ->> 'payment_type'",
+                "device": "payload::jsonb ->> 'device_type'",
+            }.get(group, expression)
         rows = store.query(
-            f"""SELECT {GROUPS[group]} AS dimension, {sql} AS value
+            f"""SELECT {expression} AS dimension, {sql} AS value
                      FROM payments WHERE {where} GROUP BY dimension ORDER BY dimension""",
             params,
         )

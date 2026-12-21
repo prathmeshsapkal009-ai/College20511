@@ -116,3 +116,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     os.umask(0o077)
     setup(args.domain, args.dataset, args.private_dir)
+    from database import provision
+
+    provision(args.private_dir.expanduser())

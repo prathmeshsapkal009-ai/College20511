@@ -27,6 +27,7 @@ export type Day = {
 }
 export type ReviewNotice = { id: string; source: Source; route: string }
 export type Health = {
+  database?: 'PostgreSQL' | 'SQLite'
   latest: Partial<Record<Source, ReviewNotice>>
   drift: Record<Source, Summary['drift']>
   model: string

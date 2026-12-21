@@ -8,6 +8,7 @@ confluent-kafka>=2.8,<3
 prometheus-client>=0.21,<1
 httpx>=0.28,<1
 python-dotenv>=1,<2
+psycopg[binary]==3.3.10
 
 
 networkx>=3.4,<4

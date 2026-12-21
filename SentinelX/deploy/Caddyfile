@@ -9,7 +9,10 @@
 	}
 }
 
+import /etc/caddy/localhost-*.caddy
+
 https://{$DOMAIN} {
+	{$LOCAL_TLS}
 	header {
 		-Server
 		Strict-Transport-Security "max-age=31536000"

@@ -23,9 +23,10 @@ def verify(private, exercise=False, persisted=False):
             "Synthetic writes and restart tests are restricted to the localhost test stack."
         )
     port = 18443 if local else 443
-    context = ssl.create_default_context(
-        cafile=str(private / "ca.crt") if local else None
-    )
+    local_cert = private / "tls/localhost.crt"
+    if not local_cert.is_file():
+        local_cert = private / "ca.crt"
+    context = ssl.create_default_context(cafile=str(local_cert) if local else None)
     password = (private / "dashboard.password").read_text().strip()
     key = (private / "settings" / "training.key").read_text().strip()
     login = "Basic " + base64.b64encode(("analyst:" + password).encode()).decode()
@@ -64,7 +65,10 @@ def verify(private, exercise=False, persisted=False):
     request("/openapi.json", 404)
     if b'id="root"' not in request("/", as_json=False):
         raise RuntimeError("Dashboard HTML missing")
-    if not request("/api/health")["stream"]["ready"]:
+    health = request("/api/health")
+    if health["database"] != "PostgreSQL":
+        raise RuntimeError("Deployment did not connect to PostgreSQL")
+    if not health["stream"]["ready"]:
         raise RuntimeError("Kafka consumer is offline")
     total = request("/api/dashboard/summary?days=90")["totals"]["total"]
     if total < 1 or request("/api/dataset")["total"] != total:
@@ -84,7 +88,7 @@ def verify(private, exercise=False, persisted=False):
     else:
         raise RuntimeError("Prometheus has not scraped SentinelX yet")
     print(
-        "HTTPS, login, dashboard, restricted training access, Kafka and monitoring passed."
+        "HTTPS, login, PostgreSQL, restricted training access, Kafka and monitoring passed."
     )
 
     if exercise or persisted:
@@ -103,10 +107,24 @@ def verify(private, exercise=False, persisted=False):
             request("/api/stream", 202, body=payment)
         txid = marker.read_text()
         for _ in range(25):
-            cases = request("/api/training/cases", token=key)["cases"]
+            status = "Pending" if exercise else "Excluded"
+            cases = request("/api/training/cases?status=" + status, token=key)["cases"]
             if any(row["id"] == txid for row in cases):
                 request(f"/api/investigate/{txid}/entities?source=live")
-                print("Verified saved live case and connected graph.")
+                if exercise:
+                    request(f"/api/feedback/{txid}?source=live", body={
+                        "outcome": "Investigating", "owner": "CI", "remarks": "Synthetic test"
+                    })
+                    path = f"/api/training/cases/{txid}/decision"
+                    verdict = {"decision": "Excluded", "revision": 0,
+                               "reviewer": "CI", "evidence": "Synthetic test"}
+                    request(path, 401, body=verdict)
+                    request(path, token=key, body=verdict)
+                    request(path, 409, token=key, body=verdict)
+                detail = request(f"/api/transactions/{txid}?source=live")
+                if not detail["notes"] or detail["notes"][0]["remarks"] != "Synthetic test":
+                    raise RuntimeError("Missing PostgreSQL feedback")
+                print("Verified live case, connected graph, private label and feedback.")
                 return
             time.sleep(1)
         raise RuntimeError("Missing live case")

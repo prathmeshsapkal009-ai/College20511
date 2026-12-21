@@ -53,9 +53,10 @@ def now():
 def capture(db, key, reason, features):
     # Only live payments can be candidates. Replayed CSV IDs cannot cross the holdout boundary.
     return db.execute(
-        """INSERT OR IGNORE INTO training_cases(id,reason,saved,features)
+        """INSERT INTO training_cases(id,reason,saved,features)
         SELECT ?,?,?,? WHERE NOT EXISTS
-        (SELECT 1 FROM payments WHERE source='history' AND id=?)""",
+        (SELECT 1 FROM payments WHERE source='history' AND id=?)
+        ON CONFLICT(id) DO NOTHING""",
         (key, reason, now(), json.dumps(features, allow_nan=False), key),
     ).rowcount
 

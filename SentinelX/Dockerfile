@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && install -d -m 0700 -o sentinel -g sentinel /app/runtime
 COPY deploy/requirements.lock /tmp/requirements.lock
 RUN pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements.lock && pip check
+COPY deploy/postgres.lock /tmp/postgres.lock
+RUN pip install --no-cache-dir --only-binary=:all: -r /tmp/postgres.lock && pip check
 COPY backend/ ./backend/
 COPY ml_engine/ ./ml_engine/
 COPY models/ ./models/

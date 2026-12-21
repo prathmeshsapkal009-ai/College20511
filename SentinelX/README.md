@@ -1,16 +1,28 @@
 # SentinelX · Fraud operations
 
-The dashboard reads scores, cases, connections and explanations from FastAPI. The API runs a single ordered Kafka consumer, a calibrated XGBoost model and a SQLite review store. Prometheus collects metrics and Grafana displays them.
+The dashboard reads scores, cases, connections and explanations from FastAPI. The API runs a single ordered Kafka consumer, a calibrated XGBoost model and a Supabase Postgres review store in Docker. Prometheus collects metrics and Grafana displays them.
 
 ## Deploy from GitHub
 
 Follow the [single-server deployment guide](deploy/README.md) to set up HTTPS, analyst login, persistent storage and GitHub Actions. The workflow checks the stack with fictional payments. Deployment stays disabled until a server and SSH credentials are configured and `SENTINELX_DEPLOY_ENABLED` is set to `true`. The Docker build needs neither the CSV nor private keys.
 
+## Run with Supabase Postgres on Windows
+
+With Docker Desktop running, use Python 3.10+ and Git for Windows (OpenSSL). In PowerShell, run the following from this directory. Use the fictional sample for a demonstration or supply your own authorized CSV on the first run.
+
+```powershell
+.\deploy\run-local.ps1 -Dataset .\datasets\sample.csv
+```
+
+The launcher creates private settings under `%USERPROFILE%\sentinelx\private` on first use. Windows asks to trust a dedicated, non-CA server certificate for `localhost` only. Check its thumbprint against the one printed by the script. The script uses the current user's certificate store. It never disables browser security checks.
+
+Open [SentinelX over HTTPS](https://localhost:18443) as `analyst`. The password is in `dashboard.password` in that private directory. The separate training key is in `settings\training.key`. Later starts reuse the same data and credentials. Run `.\deploy\run-local.ps1` to rebuild and check the stack. The [deployment guide](deploy/README.md) covers PostgreSQL migration, backup and certificate renewal.
+
+## Run on Windows with the lightweight development server
+
 **Choose a dataset before starting.** Place your authorized `Fraud_detection.csv` beside `start.py`. This public repository excludes the original 50,000 payments and screenshots of individual records.
 
 For a quick demo on a fresh checkout, run `Copy-Item .\datasets\sample.csv .\Fraud_detection.csv` in PowerShell from this directory. The sample contains 45 fictional payments. The training results, historical totals and full test suite below refer to the original dataset. Use the included model for the demo.
-
-## Run on Windows
 
 Install Python 3.12, Node 22.12+ and Docker Desktop with Linux containers. The saved model runs on CPU. Retraining defaults to NVIDIA CUDA. On a CPU-only machine with no saved model, run `.\.venv\Scripts\python.exe -m ml_engine.train --device cpu` after installing the dependencies and before starting the app. Start Docker Desktop. From this directory in PowerShell, run the following for a new checkout.
 
@@ -159,7 +171,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/stream -ContentTyp
 
 Send payments in nondecreasing timestamp order with unique IDs within each source. Re-delivery of identical data is safe. Malformed, late and conflicting events go to `sentinelx.rejected` with a reason and input offset. Each accepted event results in a `sentinelx.scored` message. Both flagged routes also produce a `sentinelx.review` event. The dashboard polls every two seconds and shows the latest new review notice. All pending cases remain in the queue. Replay input uses `sentinelx.replay`.
 
-The SQLite transaction saves the score, case status and outgoing messages together. The worker acknowledges output delivery before committing the input offset. Kafka outputs are at least once. Downstream consumers should deduplicate by topic and `event_id`. Kafka retention is configured for 48 hours. The live and replay histories rebuild from SQLite on startup.
+A database transaction saves the score, case status and outgoing messages together. The worker acknowledges output delivery before committing the input offset. Kafka outputs are at least once. Downstream consumers should deduplicate by topic and `event_id`. Kafka retention is configured for 48 hours. The live and replay histories rebuild from the active database on startup.
 
 `POST /api/predict` previews a payment against live history without recording it. `POST /api/predict/batch` and the CSV upload use their own chronological history. The simulator compares both scenarios from the same empty starting history. Neither preview nor simulation publishes alerts.
 
@@ -181,4 +193,4 @@ $env:TEST_KAFKA = "1"
 
 The learning check exercises authorization, case persistence and CUDA candidate training with temporary data. The Kafka checks require the local broker. They use unique temporary topics and isolated databases. Omit `TEST_KAFKA` for UI checks without a broker. The UI suite exercises five viewport widths, case notes, related entities, search, CSV preview, scenarios, replay and notifications.
 
-**Local development security.** The Windows launcher protects training cases with an operator key. Keep its other routes on localhost. For remote access use the authenticated deployment above. The broker is single-node and SQLite relies on host security and disk encryption. The optional Supabase schema is separate from this SQLite workflow. There is no automatic retraining or external payment action.
+**Local development security.** The standalone `start.py` launcher uses SQLite by default and only protects training operations with an operator key. Keep it on localhost. Use the authenticated Docker deployment for remote access. The deployed schema is `deploy/db/schema.sql`. The earlier `feedback/schema.sql` describes a separate prototype. There is no automatic retraining or external payment action.

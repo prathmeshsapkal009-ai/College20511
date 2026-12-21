@@ -60,8 +60,12 @@ def metrics():
 
 @app.get("/api/health")
 def health():
+    # Check the actual store before reporting readiness to Docker.
+    if not store.query("SELECT 1 FROM metadata LIMIT 1"):
+        raise HTTPException(503, "Dataset is not ready")
     return dict(
         model=ml.MODEL["version"],
+        database="PostgreSQL" if store.postgres else "SQLite",
         stream=stream.status(),
         revision=store.revision,
         latest=dict(store.latest_review),
@@ -108,26 +112,28 @@ def period(source, days):
 def summary(source: Source = "history", days: int = Query(30, ge=1, le=365)):
     start, end, previous = period(source, days)
     daily = store.query(
-        f"""SELECT substr(ts,1,10) day,count(*) total,sum(amount) amount,
-        sum(route='High risk') high,sum(route='Review') review,sum(route!='Routine') flagged,
-        sum({PENDING}) pending FROM payments WHERE source=? AND ts>=? GROUP BY day ORDER BY day""",
+        f"""SELECT substr(ts,1,10) AS day,count(*) total,sum(amount) amount,
+        count(*) FILTER (WHERE route='High risk') high,count(*) FILTER (WHERE route='Review') review,
+        count(*) FILTER (WHERE route!='Routine') flagged,count(*) FILTER (WHERE {PENDING}) pending
+        FROM payments WHERE source=? AND ts>=? GROUP BY day ORDER BY day""",
         (source, previous),
     )
     hourly = []
     if source != "history" and len(daily) <= 2:
         hourly = store.query(
-            f"""SELECT substr(ts,1,13)||':00' day,count(*) total,sum(amount) amount,
-            sum(route='High risk') high,sum(route='Review') review,sum(route!='Routine') flagged,
-            sum({PENDING}) pending FROM payments WHERE source=? AND ts>=? GROUP BY day ORDER BY day""",
+            f"""SELECT substr(ts,1,13)||':00' AS day,count(*) total,sum(amount) amount,
+            count(*) FILTER (WHERE route='High risk') high,count(*) FILTER (WHERE route='Review') review,
+            count(*) FILTER (WHERE route!='Routine') flagged,count(*) FILTER (WHERE {PENDING}) pending
+            FROM payments WHERE source=? AND ts>=? GROUP BY day ORDER BY day""",
             (source, start),
         )
     channels = store.query(
-        """SELECT channel, count(*) total,sum(route!='Routine') flagged
+        """SELECT channel, count(*) total,count(*) FILTER (WHERE route!='Routine') flagged
         FROM payments WHERE source=? AND ts>=? GROUP BY channel ORDER BY total DESC""",
         (source, start),
     )
     totals = store.query(
-        f"""SELECT count(*) total,coalesce(sum({PENDING}),0) pending,
+        f"""SELECT count(*) total,count(*) FILTER (WHERE {PENDING}) pending,
         min(ts) first,max(ts) last FROM payments WHERE source=?""",
         (source,),
     )[0]
@@ -178,9 +184,10 @@ def transactions(
         )
     if q.strip():
         clauses.append(
-            "instr(lower(id||' '||customer||' '||account||' '||recipient||' '||device||' '||category||' '||channel),?)>0"
+            "lower(id||' '||customer||' '||account||' '||recipient||' '||device||' '||category||' '||channel) LIKE ? ESCAPE '!'"
         )
-        args.append(q.strip().lower())
+        term = q.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        args.append(f"%{term}%")
     where = " WHERE " + " AND ".join(clauses)
     order = {"Newest": "ts", "Risk": "probability", "Amount": "amount"}[sort]
     count = store.query("SELECT count(*) n FROM payments" + where, args)[0]["n"]
@@ -208,10 +215,11 @@ def lookup(source, key):
 def detail(key: str, source: Source = "history"):
     row = lookup(source, key)
     row.pop("label")
+    row.pop("rowid", None)
     row["payment"] = json.loads(row.pop("payload"))
     row["explanation"] = explain_vector(row)
     row["notes"] = store.query(
-        "SELECT * FROM notes WHERE source=? AND id=? ORDER BY rowid DESC", (source, key)
+        "SELECT source,id,at,outcome,remarks,owner FROM notes WHERE source=? AND id=? ORDER BY rowid DESC", (source, key)
     )
     return row
 
@@ -238,7 +246,7 @@ def graph(key: str, source: Source = "history"):
         where = f" FROM payments WHERE source=? AND {kind}=? AND ts<=? AND id!=?"
         summary = store.query(
             "SELECT count(*) total,count(distinct customer) customers,"
-            + "coalesce(sum(route!='Routine'),0) flagged"
+            + "count(*) FILTER (WHERE route!='Routine') flagged"
             + where,
             args,
         )[0]

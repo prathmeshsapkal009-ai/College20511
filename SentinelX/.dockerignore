@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !deploy/requirements.lock
+!deploy/postgres.lock
 !backend/*.py
 !ml_engine/*.py
 !models/model.json
