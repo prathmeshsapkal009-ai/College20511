@@ -2,6 +2,9 @@ import { useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
+  ChartNoAxesCombined,
+  ChartBar,
+  Flame,
   UploadCloud,
   Download,
   Radio,
@@ -16,6 +19,34 @@ import Papa from 'papaparse'
 import { api, fmt, Health, money, pct, save, Summary, useData } from './api'
 
 const gateway = import.meta.env.VITE_GATEWAY === 'true'
+
+export function ToolLinks() {
+  return (
+    <nav className="tools" aria-label="Analysis tools">
+      <a
+        className="button"
+        href={gateway ? '/grafana/d/sentinelx' : 'http://127.0.0.1:3000/d/sentinelx'}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Open the SentinelX dashboard in a new tab"
+      >
+        <ChartNoAxesCombined /> Grafana <ArrowUpRight />
+      </a>
+      <a className="button" href="#shap" title="Explain a payment score">
+        <ChartBar /> SHAP
+      </a>
+      <a
+        className="button"
+        href={gateway ? '/prometheus/alerts' : 'http://127.0.0.1:9090/alerts'}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Open Prometheus alerts in a new tab"
+      >
+        <Flame /> Prometheus <ArrowUpRight />
+      </a>
+    </nav>
+  )
+}
 
 type Metrics = {
   tp: number
@@ -34,6 +65,7 @@ type Model = {
   split: Record<string, number>
   high: number
   floor: number
+  validation?: { average_precision: number }
   test: { average_precision: number; roc_auc: number; brier: number; high: Metrics; combined: Metrics }
 }
 export function ModelInsights({ h }: { h: Health }) {
@@ -70,7 +102,8 @@ export function ModelInsights({ h }: { h: Health }) {
         <p>
           Trained on {fmt(m.split.training)} January payments. February was split into{' '}
           {fmt(m.split.calibration)} payments for probability calibration and {fmt(m.split.validation)}{' '}
-          for model and threshold selection.
+          for model and threshold selection.{' '}
+          {m.validation && <>Validation average precision was {pct(m.validation.average_precision)}.</>}
         </p>
       </section>
       <section className="card table">
@@ -83,6 +116,7 @@ export function ModelInsights({ h }: { h: Health }) {
               <tr>
                 {[
                   'Queue',
+                  'Accuracy',
                   'Precision',
                   'Recall',
                   'F1',
@@ -101,6 +135,7 @@ export function ModelInsights({ h }: { h: Health }) {
                   <td>
                     {i ? 'Both queues' : 'High risk'} ≥ {pct(i ? m.floor : m.high)}
                   </td>
+                  <td>{pct((r.tp + r.tn) / (r.tp + r.fp + r.tn + r.fn), 2)}</td>
                   <td>{pct(r.precision)}</td>
                   <td>{pct(r.recall)}</td>
                   <td>{r.f1.toFixed(3)}</td>
@@ -114,8 +149,9 @@ export function ModelInsights({ h }: { h: Health }) {
         </div>
         <p className="title">
           The lower review band caught {test.combined.tp - test.high.tp} additional fraud cases and added{' '}
-          {fmt(test.combined.fp - test.high.fp)} false alerts. These are test results at the original
-          thresholds.
+          {fmt(test.combined.fp - test.high.fp)} false alerts. Fraud made up{' '}
+          {pct((test.high.tp + test.high.fn) / m.split.test, 2)} of the test set. Read accuracy
+          alongside recall and false alerts.
         </p>
       </section>
       <div className="two">
@@ -184,22 +220,6 @@ export function Monitoring({ h, s }: { h: Health; s: Summary }) {
         <p>Choose a stage to see its inputs and outputs. Arrows show which steps must finish first.</p>
         <ScoringDag health={h} />
         <div className="line wrap">
-          <a
-            className="button"
-            href={gateway ? '/grafana/d/sentinelx' : 'http://127.0.0.1:3000/d/sentinelx'}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Grafana <ArrowUpRight />
-          </a>
-          <a
-            className="button"
-            href={gateway ? '/prometheus/alerts' : 'http://127.0.0.1:9090/alerts'}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Prometheus alerts <ArrowUpRight />
-          </a>
           <small className="push">
             Last score · {stream.latency === null ? 'No stream events' : stream.latency + ' ms'}
           </small>

@@ -24,15 +24,18 @@ import {
   Sparkles,
   Share2,
   ShieldCheck,
+  ChartBar,
+  ArrowUpRight,
 } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import { api, date, fmt, Health, ReviewNotice, Source, Summary, useData } from './api'
 import { Overview, Records } from './Overview'
-import { Investigation } from './Investigation'
-import { GraphPage } from './EntityGraph'
+import { Investigation, ShapReport } from './Investigation'
+import { EntityGraph } from './EntityGraph'
+import { PaymentExplorer } from './PaymentExplorer'
 import { TrainingCases } from './TrainingCases'
 import { Assistant, type Reply } from './Assistant'
-import { Monitoring, ModelInsights, DataTools } from './Operations'
+import { Monitoring, ModelInsights, DataTools, ToolLinks } from './Operations'
 import './style.css'
 
 const pages = [
@@ -45,6 +48,7 @@ const pages = [
   'Gemini assistant',
   'Entity graph',
   'Training cases',
+  'SHAP explorer',
 ]
 const routes = [
   '',
@@ -56,6 +60,7 @@ const routes = [
   '#assistant',
   '#graph',
   '#training',
+  '#shap',
 ]
 function currentPage() {
   return Math.max(0, routes.indexOf(location.hash))
@@ -70,6 +75,7 @@ const icons = [
   Sparkles,
   Share2,
   ShieldCheck,
+  ChartBar,
 ]
 const sourceNames = { history: 'CSV history', live: 'Kafka live', replay: 'March replay' }
 function Logo() {
@@ -407,6 +413,7 @@ function App() {
                       'Investigation chat · ' + sourceNames[source],
                       'Explore shared identifiers · ' + sourceNames[source],
                       'Authorized access · Kafka live only',
+                      'Understand a payment score · ' + sourceNames[source],
                     ][page - 3]}
                 {page < 2 && (
                   <>
@@ -416,6 +423,7 @@ function App() {
               </div>
             </div>
             <span className="push" />
+            {(page === 0 || page === 3 || page === 4) && <ToolLinks />}
             {page < 2 && (
               <label className="range">
                 <CalendarDays size={16} />
@@ -519,14 +527,29 @@ function App() {
                 <Monitoring h={health} s={{ ...s, drift: health.drift?.[source] || s.drift }} />
               )}
               {page === 5 && <DataTools h={health} play={play} />}
-              {page === 7 && (
-                <GraphPage
-                  key={source}
+              {(page === 7 || page === 9) && (
+                <PaymentExplorer
+                  key={page + source}
                   source={source}
-                  initial={s.alerts[0]?.id}
-                  open={open}
-                  go={() => go(4)}
-                />
+                  revision={version}
+                  label={page === 7 ? 'Graph' : 'SHAP'}
+                  initial={page === 7 ? s.alerts[0]?.id : undefined}
+                  action={
+                    page === 7 && (
+                      <button type="button" className="push" onClick={() => go(4)}>
+                        Scoring DAG <ArrowUpRight />
+                      </button>
+                    )
+                  }
+                >
+                  {(payment) =>
+                    page === 7 ? (
+                      <EntityGraph source={source} id={payment} open={open} />
+                    ) : (
+                      <ShapReport source={source} id={payment} open={open} />
+                    )
+                  }
+                </PaymentExplorer>
               )}
             </>
           ) : (

@@ -15,11 +15,20 @@ from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
     confusion_matrix,
-    precision_recall_curve,
     roc_auc_score,
 )
 
 from ml_engine.features import ROOT, History, dataset, encode
+
+# (max depth, positive class weight, tree count). Only January is used for fitting.
+CANDIDATES = (
+    (2, 1, 165), (2, 1, 250), (2, 2, 150), (2, 3, 160), (2, 3, 220), (2, 3, 300),
+    (3, 1, 90), (3, 1, 140), (3, 2, 150), (3, 2, 240), (3, 3, 230),
+    (4, 1, 150), (4, 2, 90), (4, 5, 140), (5, 1, 120), (5, 10, 100),
+    (6, 1, 70), (6, 2, 100),
+)
+REVIEW_FLOOR = 0.03
+MIN_HIGH_RECALL = 0.30
 
 
 def metrics(y, prob, threshold):
@@ -29,9 +38,36 @@ def metrics(y, prob, threshold):
         "fp": fp,
         "tn": tn,
         "fn": fn,
+        "accuracy": (tp + tn) / len(y),
         "recall": tp / max(1, tp + fn),
         "precision": tp / max(1, tp + fp),
         "f1": 2 * tp / max(1, 2 * tp + fp + fn),
+    }
+
+
+def high_threshold(y, prob):
+    """Maximize validation accuracy subject to a fraud recall minimum, breaking ties by recall."""
+    if len(np.unique(y)) != 2:
+        raise ValueError("Validation requires both fraud and legitimate payments")
+    # Search the same 0.1 percentage point steps shown to analysts.
+    cuts = np.arange(int(REVIEW_FLOOR * 1000) + 1, 1001) / 1000
+    positives = np.sort(prob[y == 1])
+    negatives = np.sort(prob[y == 0])
+    tp = len(positives) - np.searchsorted(positives, cuts)
+    tn = np.searchsorted(negatives, cuts)
+    eligible = tp >= MIN_HIGH_RECALL * len(positives)
+    if not eligible.any():
+        raise ValueError("No high-risk threshold met the validation recall target")
+    return float(cuts[eligible][(tp + tn)[eligible].argmax()])
+
+
+def evaluate(y, prob, high):
+    return {
+        "average_precision": float(average_precision_score(y, prob)),
+        "roc_auc": float(roc_auc_score(y, prob)),
+        "brier": float(brier_score_loss(y, prob)),
+        "high": metrics(y, prob, high),
+        "combined": metrics(y, prob, REVIEW_FLOOR),
     }
 
 
@@ -116,7 +152,7 @@ def train(device="cuda", out=ROOT / "models"):
     X = np.stack([encode(row, columns) for row in data])
     y = np.asarray(labels)
     candidates = []
-    for depth, weight, rounds in [(3, 1, 140), (4, 5, 140), (5, 10, 100), (3, 3, 230)]:
+    for depth, weight, rounds in CANDIDATES:
         model = classifier(depth, weight, rounds, device)
         model.fit(X[fit], y[fit])
         backend = training_backend(model, device)
@@ -138,10 +174,7 @@ def train(device="cuda", out=ROOT / "models"):
     if scale <= 0:
         raise ValueError("Invalid calibration")
     prob = expit(scale * raw + offset)
-    prec, rec, thresholds = precision_recall_curve(y[valid], prob[valid])
-    f1 = 2 * prec * rec / np.maximum(prec + rec, 1e-12)
-    high = round(float(thresholds[f1[:-1].argmax()]), 3)
-    floor = min(0.03, high / 2)
+    high = high_threshold(y[valid], prob[valid])
     report = {
         "name": "XGBoost",
         "training": {
@@ -155,7 +188,8 @@ def train(device="cuda", out=ROOT / "models"):
         "scale": scale,
         "offset": offset,
         "high": high,
-        "floor": floor,
+        "floor": REVIEW_FLOOR,
+        "min_validation_high_recall": MIN_HIGH_RECALL,
         "split": {
             key: int(mask.sum())
             for key, mask in zip(
@@ -173,13 +207,8 @@ def train(device="cuda", out=ROOT / "models"):
             }
             for ap, m, actual in candidates
         ],
-        "test": {
-            "average_precision": float(average_precision_score(y[test], prob[test])),
-            "roc_auc": float(roc_auc_score(y[test], prob[test])),
-            "brier": float(brier_score_loss(y[test], prob[test])),
-            "high": metrics(y[test], prob[test], high),
-            "combined": metrics(y[test], prob[test], floor),
-        },
+        "validation": evaluate(y[valid], prob[valid], high),
+        "test": evaluate(y[test], prob[test], high),
         "importance": dict(
             sorted(zip(columns, map(float, chosen.feature_importances_)), key=lambda entry: -entry[1])[
                 :12

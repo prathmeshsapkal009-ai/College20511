@@ -6,12 +6,14 @@
     "tree_method": "hist",
     "xgboost_version": "3.4.1",
     "depth": 3,
-    "weight": 3,
-    "rounds": 230
+    "weight": 2,
+    "rounds": 150
   },
   "columns": [
     "Account age (days)",
     "Amount (INR)",
+    "Amount jump within 10 min",
+    "Amount vs previous",
     "Amount vs usual",
     "Category = Business Payment",
     "Category = Clothing",
@@ -28,6 +30,7 @@
     "Category = Transportation",
     "Category = Travel",
     "Category = Utilities",
+    "Change of phone",
     "Channel = Card Online",
     "Channel = Card POS",
     "Channel = Mobile Banking",
@@ -40,36 +43,53 @@
     "Device = POS Terminal",
     "Device = Tablet",
     "Device = iOS",
+    "Device change within 10 min",
     "Hour (IST)",
     "Mean spend in 30 days",
     "New PIN code",
+    "New city within 24 hours",
     "New device",
     "New device away from home",
+    "New phone after prior payments",
     "New recipient",
+    "Night payment",
     "Other device users",
+    "Other phones used",
     "Other senders",
+    "Other senders in 7 days",
     "Outside home city",
     "Payment = Bank Transfer",
     "Payment = Card Purchase",
     "Payment = UPI",
     "Payments in 1 hour",
+    "Payments in 10 min",
     "Payments in 24 hours",
     "Payments in 30 days",
+    "Personal recipient senders",
+    "Previous amount (INR)",
+    "Previous mobile payments",
     "Prior device uses",
     "Prior payments to recipient",
+    "Prior uses of PIN code",
     "Recipient = Business",
     "Recipient = Individual",
     "Recipient = Merchant",
+    "Recipient change within 10 min",
     "Recipient payment gap",
+    "Recipient payments in 24 hours",
+    "Recipient phone changes in 7 days",
+    "Recipient shared-phone activity",
     "Repeat within 10 min",
+    "Same recipient within 10 min",
     "Seconds since payment",
     "Shared phone",
     "Spend in 24 hours"
   ],
-  "scale": 1.06886150448796,
-  "offset": -0.6628593886211488,
-  "high": 0.124,
+  "scale": 1.100090988480214,
+  "offset": -0.2886573888557792,
+  "high": 0.139,
   "floor": 0.03,
+  "min_validation_high_recall": 0.3,
   "split": {
     "training": 17360,
     "calibration": 7766,
@@ -78,26 +98,82 @@
   },
   "validation_ap": [
     {
+      "depth": 2,
+      "weight": 1,
+      "rounds": 165,
+      "average_precision": 0.2889310710103443,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 2,
+      "weight": 1,
+      "rounds": 250,
+      "average_precision": 0.28630178330145817,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 2,
+      "weight": 2,
+      "rounds": 150,
+      "average_precision": 0.28660193835409753,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 2,
+      "weight": 3,
+      "rounds": 160,
+      "average_precision": 0.29772464088746997,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 2,
+      "weight": 3,
+      "rounds": 220,
+      "average_precision": 0.29927245635491406,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 2,
+      "weight": 3,
+      "rounds": 300,
+      "average_precision": 0.29841731020929574,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 3,
+      "weight": 1,
+      "rounds": 90,
+      "average_precision": 0.2756450336577527,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
       "depth": 3,
       "weight": 1,
       "rounds": 140,
-      "average_precision": 0.2787433836199792,
+      "average_precision": 0.2812758444993334,
       "device": "cuda:0",
       "updater": "grow_gpu_hist"
     },
     {
-      "depth": 4,
-      "weight": 5,
-      "rounds": 140,
-      "average_precision": 0.26458054083639915,
+      "depth": 3,
+      "weight": 2,
+      "rounds": 150,
+      "average_precision": 0.30242054015861,
       "device": "cuda:0",
       "updater": "grow_gpu_hist"
     },
     {
-      "depth": 5,
-      "weight": 10,
-      "rounds": 100,
-      "average_precision": 0.2624589115224166,
+      "depth": 3,
+      "weight": 2,
+      "rounds": 240,
+      "average_precision": 0.30047986581134356,
       "device": "cuda:0",
       "updater": "grow_gpu_hist"
     },
@@ -105,47 +181,130 @@
       "depth": 3,
       "weight": 3,
       "rounds": 230,
-      "average_precision": 0.2789025179662298,
+      "average_precision": 0.2971830333203952,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 4,
+      "weight": 1,
+      "rounds": 150,
+      "average_precision": 0.2903579890072918,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 4,
+      "weight": 2,
+      "rounds": 90,
+      "average_precision": 0.2949045544407869,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 4,
+      "weight": 5,
+      "rounds": 140,
+      "average_precision": 0.2878367837241269,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 5,
+      "weight": 1,
+      "rounds": 120,
+      "average_precision": 0.293259874986049,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 5,
+      "weight": 10,
+      "rounds": 100,
+      "average_precision": 0.2870814626687418,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 6,
+      "weight": 1,
+      "rounds": 70,
+      "average_precision": 0.2836207595940058,
+      "device": "cuda:0",
+      "updater": "grow_gpu_hist"
+    },
+    {
+      "depth": 6,
+      "weight": 2,
+      "rounds": 100,
+      "average_precision": 0.28726633890823394,
       "device": "cuda:0",
       "updater": "grow_gpu_hist"
     }
   ],
-  "test": {
-    "average_precision": 0.29455276496926175,
-    "roc_auc": 0.7710673400388093,
-    "brier": 0.016448473946308346,
+  "validation": {
+    "average_precision": 0.302420539347605,
+    "roc_auc": 0.7932583463945828,
+    "brier": 0.016484885169597747,
     "high": {
-      "tp": 99,
-      "fp": 161,
-      "tn": 16698,
-      "fn": 251,
-      "recall": 0.28285714285714286,
-      "precision": 0.38076923076923075,
-      "f1": 0.32459016393442625
+      "tp": 47,
+      "fp": 84,
+      "tn": 7425,
+      "fn": 109,
+      "accuracy": 0.9748206131767776,
+      "recall": 0.30128205128205127,
+      "precision": 0.35877862595419846,
+      "f1": 0.32752613240418116
     },
     "combined": {
-      "tp": 187,
-      "fp": 1746,
-      "tn": 15113,
-      "fn": 163,
-      "recall": 0.5342857142857143,
-      "precision": 0.09674081738230729,
-      "f1": 0.16381953569864213
+      "tp": 88,
+      "fp": 754,
+      "tn": 6755,
+      "fn": 68,
+      "accuracy": 0.8927592954990216,
+      "recall": 0.5641025641025641,
+      "precision": 0.10451306413301663,
+      "f1": 0.17635270541082165
+    }
+  },
+  "test": {
+    "average_precision": 0.30941842041772727,
+    "roc_auc": 0.7767759484124631,
+    "brier": 0.016294413177519687,
+    "high": {
+      "tp": 106,
+      "fp": 206,
+      "tn": 16653,
+      "fn": 244,
+      "accuracy": 0.9738508919751293,
+      "recall": 0.3028571428571429,
+      "precision": 0.33974358974358976,
+      "f1": 0.3202416918429003
+    },
+    "combined": {
+      "tp": 186,
+      "fp": 1595,
+      "tn": 15264,
+      "fn": 164,
+      "accuracy": 0.8977860421872276,
+      "recall": 0.5314285714285715,
+      "precision": 0.10443571027512634,
+      "f1": 0.17456593148756452
     }
   },
   "importance": {
-    "New device away from home": 0.1007704809308052,
-    "Shared phone": 0.08753994107246399,
-    "Outside home city": 0.06642164289951324,
-    "Repeat within 10 min": 0.06430789828300476,
-    "Payment = Card Purchase": 0.04429340735077858,
-    "New device": 0.027581410482525826,
-    "Device = POS Terminal": 0.026731330901384354,
-    "Payment = UPI": 0.025609074160456657,
-    "Channel = Card POS": 0.02557862550020218,
-    "Device = Tablet": 0.023578697815537453,
-    "Payments in 1 hour": 0.020441103726625443,
-    "Category = Personal Transfer": 0.020311450585722923
+    "Change of phone": 0.08471347391605377,
+    "Amount jump within 10 min": 0.06812430173158646,
+    "Shared phone": 0.0674564391374588,
+    "Payments in 10 min": 0.04877067357301712,
+    "New device away from home": 0.04610853269696236,
+    "New phone after prior payments": 0.04278307035565376,
+    "Outside home city": 0.04168463125824928,
+    "Other device users": 0.025724275037646294,
+    "Category = Personal Transfer": 0.025641223415732384,
+    "Prior device uses": 0.018537545576691628,
+    "Other phones used": 0.01790417730808258,
+    "Channel = Card POS": 0.016299666836857796
   },
-  "version": "6bf8ebb042"
+  "version": "29c0358bec"
 }

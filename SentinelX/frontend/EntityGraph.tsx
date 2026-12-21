@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowUpRight, Minus, Plus, Scan, Search } from 'lucide-react'
+import { ArrowUpRight, Minus, Plus, Scan } from 'lucide-react'
 import { fmt, money, pct, type Payment, type Source, useData } from './api'
 import './entities.css'
 
@@ -395,68 +395,4 @@ export function EntityGraph({ id, source, open }: Props) {
   )
   if (!data) return <p role="status">{error || 'Loading payment connections…'}</p>
   return <Explorer key={source + id} graph={data} open={open} />
-}
-
-export function GraphPage({
-  source,
-  open,
-  go,
-  initial,
-}: {
-  source: Source
-  initial?: string
-  open: Props['open']
-  go: () => void
-}) {
-  const [id, choose] = useState(initial || '')
-  const { data, error } = useData<{ rows: Payment[] }>(
-    'transactions?source=' + source + '&limit=10&sort=Risk',
-  )
-  const active = id || initial || data?.rows[0]?.id
-  return (
-    <>
-      <form
-        className="entity-search line wrap"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const value = String(new FormData(e.currentTarget).get('payment') || '').trim()
-          if (value) choose(value)
-        }}
-      >
-        <select
-          aria-label="Choose a payment"
-          value={active || ''}
-          onChange={(e) => choose(e.target.value)}
-        >
-          {active && !data?.rows.some((t) => t.id === active) && (
-            <option value={active}>{active}</option>
-          )}
-          {data?.rows.map((t) => (
-            <option value={t.id} key={t.id}>
-              {t.id} · {pct(t.probability)} risk
-            </option>
-          ))}
-        </select>
-        <input
-          aria-label="Graph payment ID"
-          name="payment"
-          placeholder="Enter payment ID"
-          maxLength={64}
-          required
-        />
-        <button className="primary">
-          <Search />
-          Find payment
-        </button>
-        <button type="button" className="push" onClick={go}>
-          Scoring DAG <ArrowUpRight />
-        </button>
-      </form>
-      {active ? (
-        <EntityGraph source={source} id={active} open={open} />
-      ) : (
-        <p>{error || (data ? 'No payments in this source yet.' : 'Loading payments…')}</p>
-      )}
-    </>
-  )
 }

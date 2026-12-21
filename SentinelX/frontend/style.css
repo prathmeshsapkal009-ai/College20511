@@ -452,6 +452,77 @@ kbd {
 .heading {
   gap: 10px;
   margin-bottom: 3px;
+  container-type: inline-size;
+}
+.tools {
+  display: flex;
+  gap: 6px;
+}
+.tools .button {
+  padding: 9px 10px;
+  gap: 6px;
+}
+.tools .button > svg:first-child {
+  color: var(--warn);
+}
+.tools .button[href='#shap'] > svg {
+  color: var(--green);
+}
+.tools .button > svg + svg {
+  color: var(--muted);
+  width: 13px;
+}
+@container (max-width: 985px) {
+  .tools {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 400px) {
+  .tools .button {
+    padding-inline: 5px;
+    gap: 4px;
+    flex: 1;
+    font-size: 11px;
+  }
+  .tools .button > svg + svg {
+    display: none;
+  }
+}
+.shap-report .facts {
+  border-block: 1px solid var(--line);
+  padding-block: 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .shap-report {
+    display: flex;
+    flex-direction: column;
+  }
+  .shap-report .driver {
+    margin-block: 10px;
+  }
+  .shap-report .facts {
+    order: 1;
+    margin-bottom: 0;
+    border-bottom: none;
+    padding-bottom: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.shap-report .driver > span {
+  width: min(43%, 275px);
+}
+.shap-report .code {
+  overflow-wrap: anywhere;
+}
+.shap-report .driver > div {
+  height: 11px;
+}
+@media (min-width: 761px) {
+  .shap-report .driver {
+    margin-block: 20px;
+  }
 }
 .subtitle {
   margin-top: 6px;

@@ -52,6 +52,10 @@ Stop the foreground server with Ctrl+C, then run `docker compose stop`. The SQLi
 4. Record a decision and notes in **Review**. A reviewer can keep a case open or close it as likely legitimate or suspicious. Reviews remain separate from training labels. Export the case from the investigation panel.
 5. [**Pipeline DAG**](http://127.0.0.1:8000/#pipeline) shows the processing stages, failures, timing and amount drift. Select a stage to follow its inputs and outputs. Switch to **Kafka live** to view new external events. The live stream starts with empty history and remains independent of the March replay.
 
+## Analysis shortcuts
+
+**Overview**, **Model insights** and **Pipeline DAG** have three shortcuts. **Grafana** opens the SentinelX dashboard in a new tab. **Prometheus** opens the alert rules in another tab. **SHAP** opens the [SHAP explorer](https://localhost:18443/#shap) for the selected source. Pick a high-scoring payment or enter its transaction ID. Select **All drivers** to see the signed contributions, or **Investigate** to read notes and review the payment. The two external links use the same authenticated HTTPS gateway in Docker and local ports 3000 and 9090 with the standalone development launcher.
+
 ## Connected entity graph
 
 Open [Entity graph](http://127.0.0.1:8000/#graph) or choose **Connections** inside a payment. Pick a payment from the list or enter its ID. Drag nodes to reposition them, drag the background to pan, scroll to zoom, and use the reset control to restore the view. Select a node to inspect its details and follow a linked payment.
@@ -119,10 +123,10 @@ The CSV contains 1,000 fraud labels and 49,000 legitimate payments. The source s
 | Probability | Default routing | Action |
 | --- | --- | --- |
 | Below 3% | Routine | Store the prediction |
-| 3% to below 12.4% | Review | Open a case and publish a review event for lower suspicion |
-| 12.4% or above | High risk | Open a high-risk case and publish a review event |
+| 3% to below 13.9% | Review | Open a case and publish a review event for lower suspicion |
+| 13.9% or above | High risk | Open a high-risk case and publish a review event |
 
-The 3% floor is a configurable workload choice, slightly above the dataset's 2% fraud rate. The high threshold comes from validation F1. Copy `.env.example` to `.env` and adjust `REVIEW_FLOOR` or `HIGH_THRESHOLD` as fractions, then restart the API. A zero floor sends every lower score to human review. Historical routes refresh when thresholds change. Previously recorded stream decisions retain their original route. No transaction is blocked or confirmed as fraud automatically.
+The 3% floor is a configurable workload choice, slightly above the dataset's 2% fraud rate. The trainer selects the high threshold that maximizes validation accuracy while catching at least 30% of validation frauds in the high-risk queue. The 30% target applies only to validation. Copy `.env.example` to `.env` and adjust `REVIEW_FLOOR` or `HIGH_THRESHOLD` as fractions, then restart the API. A zero floor sends every lower score to human review. Historical routes refresh when thresholds change. Previously recorded stream decisions retain their original route. No transaction is blocked or confirmed as fraud automatically.
 
 ### Model evaluation
 
@@ -134,19 +138,21 @@ The trainer derives behavioral features from earlier events only. The code ignor
 
 | Time period | Rows | Purpose |
 | --- | ---: | --- |
-| January | 17,360 | Train four XGBoost candidates and fit the category vocabulary |
+| January | 17,360 | Train 18 XGBoost candidates and fit the category vocabulary |
 | February 1–14 | 7,766 | Calibrate scores with logistic regression on the raw model margin |
 | February 15–28 | 7,665 | Select by average precision and set the upper threshold |
 | March | 17,209 | Evaluate on later payments |
 
-All four candidates trained on CUDA. The selected model has 230 trees of maximum depth 3 and positive class weight 3. March average precision was 0.2946 and ROC AUC was 0.7711. The table uses original thresholds and counts fraud labels, independent of reviewer decisions.
+All 18 candidates trained on CUDA. Model `29c0358bec` has 150 trees of maximum depth 3 and positive class weight 2. New inputs include phone changes, rapid amount increases and recent activity from other senders to the recipient. Validation average precision reached 0.3024. On the March test set, average precision rose from 0.2946 to 0.3094 and ROC AUC rose from 0.7711 to 0.7768.
 
-| March rule | Detected | False alerts | Missed | Precision | Recall |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| High risk only | 99 | 161 | 251 | 38.1% | 28.3% |
-| Both queues | 187 | 1,746 | 163 | 9.7% | 53.4% |
+| March rule | Accuracy | Detected | False alerts | Missed | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous high risk at 12.4% | 97.61% | 99 | 161 | 251 | 38.1% | 28.3% |
+| Current high risk at 13.9% | 97.39% | 106 | 206 | 244 | 34.0% | 30.3% |
+| Previous combined at 3% | 88.91% | 187 | 1,746 | 163 | 9.7% | 53.4% |
+| Current combined at 3% | 89.78% | 186 | 1,595 | 164 | 10.4% | 53.1% |
 
-The lower band adds 88 detections and 1,585 false alerts. Set the floor with available review capacity in mind. These estimates describe the supplied CSV only. January and February scores in the dashboard include development data. Live performance needs independently verified outcomes.
+Both queues together produced 151 fewer false alerts and detected one fewer fraud. The high-risk queue detected seven more frauds and raised 45 more false alerts. Only 350 of 17,209 March payments were labeled as fraud, so accuracy alone can be misleading. An always-routine rule would achieve 97.97% accuracy and miss all 350. January and February include development data. Live performance needs independently verified outcomes.
 
 XGBoost computes exact Tree SHAP values with `pred_contribs=True`. Calibration scales each contribution and adjusts the base term. Applying the sigmoid to the base plus all contributions reproduces the estimated probability. Displayed contributions use log odds. The optional text assistant uses local evidence by default. Setting both Gemini environment variables enables external summaries of derived evidence.
 
@@ -181,6 +187,7 @@ Prometheus scrapes the API every five seconds. Grafana charts successful stage c
 
 ```powershell
 .\.venv\Scripts\python.exe build.py
+.\.venv\Scripts\python.exe -m tests.model_check
 .\.venv\Scripts\python.exe -m tests.api_check
 .\.venv\Scripts\python.exe -m tests.assistant_check
 .\.venv\Scripts\python.exe -m tests.kafka_check
@@ -191,6 +198,6 @@ $env:TEST_KAFKA = "1"
 .\.venv\Scripts\python.exe -m tests.check
 ```
 
-The learning check exercises authorization, case persistence and CUDA candidate training with temporary data. The Kafka checks require the local broker. They use unique temporary topics and isolated databases. Omit `TEST_KAFKA` for UI checks without a broker. The UI suite exercises five viewport widths, case notes, related entities, search, CSV preview, scenarios, replay and notifications.
+The model check uses the original 50,000-row CSV to reproduce validation and test results with the saved booster. The learning check exercises authorization, case persistence and CUDA candidate training with temporary data. The Kafka checks require the local broker. They use unique temporary topics and isolated databases. Omit `TEST_KAFKA` for UI checks without a broker. The UI suite exercises five viewport widths, analysis shortcuts, SHAP payment lookup, case notes, related entities, search, CSV preview, scenarios, replay and notifications.
 
 **Local development security.** The standalone `start.py` launcher uses SQLite by default and only protects training operations with an operator key. Keep it on localhost. Use the authenticated Docker deployment for remote access. The deployed schema is `deploy/db/schema.sql`. The earlier `feedback/schema.sql` describes a separate prototype. There is no automatic retraining or external payment action.

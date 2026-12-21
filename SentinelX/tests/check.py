@@ -37,6 +37,30 @@ def verify(url):
             page.screenshot(path=out / f"dashboard-{width}.png", full_page=True)
             assert page.evaluate("document.body.scrollWidth") <= width, width
         page.set_viewport_size({"width": 1280, "height": 900})
+        for name, path in [("Grafana", "/d/sentinelx"), ("Prometheus", "/alerts")]:
+            link = page.get_by_role("link", name=name, exact=True)
+            expect(link).to_have_attribute("target", "_blank")
+            assert link.get_attribute("href").endswith(path)
+        page.get_by_role("link", name="SHAP", exact=True).click()
+        expect(page.locator("h1")).to_have_text("SHAP explorer")
+        assert page.url.endswith("#shap")
+        expect(page.locator(".shap-report .driver").first).to_be_visible()
+        page.get_by_label("Choose a payment").select_option(index=1)
+        selected = page.get_by_label("Choose a payment").input_value()
+        expect(page.locator(".shap-report .code")).to_have_text(selected)
+        page.get_by_label("SHAP payment ID").fill("TX65686104")
+        page.get_by_role("button", name="Find payment").click()
+        expect(page.locator(".shap-report .code")).to_have_text("TX65686104")
+        page.get_by_role("button", name="All drivers").click()
+        expect(page.locator(".shap-report .driver").nth(6)).to_be_visible()
+        page.set_viewport_size({"width": 390, "height": 850})
+        assert page.evaluate("document.body.scrollWidth") <= 390
+        page.get_by_role("button", name="Investigate", exact=True).click()
+        expect(page.locator(".drawer .code").first).to_have_text("TX65686104")
+        page.keyboard.press("Escape")
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.go_back()
+        expect(page.locator("h1")).to_have_text("Fraud overview")
         page.locator("tbody .id").first.click()
         expect(page.get_by_text("Tree SHAP", exact=True)).to_be_visible()
         page.screenshot(path=out / "evidence.png")
@@ -77,6 +101,7 @@ def verify(url):
                 expect(page.locator("tbody .id")).to_have_count(14)
             if n == 3:
                 expect(page.get_by_text("Detection trade-off")).to_be_visible()
+                expect(page.get_by_role("columnheader", name="Accuracy")).to_be_visible()
             if n == 4:
                 expect(page.locator(".step")).to_have_count(6)
                 expect(page.locator(".dag [data-edge]")).to_have_count(6)
@@ -163,6 +188,9 @@ def verify(url):
         expect(page.locator(".assistant-json")).to_have_count(0)
         page.locator("aside .nav").first.click()
         expect(page.get_by_text("No activity in this stream yet")).to_be_visible()
+        page.get_by_role("link", name="SHAP", exact=True).click()
+        expect(page.get_by_text("No payments in this source yet.")).to_be_visible()
+        page.go_back()
         if broker_test:
             page.get_by_text("Replay stream", exact=True).click()
             expect(page.locator(".toast")).to_be_visible(timeout=18000)

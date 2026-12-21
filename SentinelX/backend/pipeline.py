@@ -101,6 +101,11 @@ outstanding = Gauge("sentinel_outbox", "Unpublished Kafka events")
 for metric in ("precision", "recall", "f1", "average_precision"):
     val = MODEL["test"]["combined"].get(metric, MODEL["test"].get(metric))
     Gauge("sentinel_holdout_" + metric, "March test set, original thresholds").set(val)
+for queue in ("high", "combined"):
+    results = MODEL["test"][queue]
+    Gauge(
+        "sentinel_holdout_" + queue + "_accuracy", "March test set, original thresholds"
+    ).set((results["tp"] + results["tn"]) / MODEL["split"]["test"])
 
 
 def predict(matrix):

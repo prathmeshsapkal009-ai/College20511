@@ -60,6 +60,37 @@ function Drivers({ t }: { t: Evidence }) {
   )
 }
 
+export function ShapReport({
+  id,
+  source,
+  open,
+}: {
+  id: string
+  source: Source
+  open: (id: string) => void
+}) {
+  const { data: t, error } = useData<Evidence>(
+    'transactions/' + encodeURIComponent(id) + '?source=' + source,
+  )
+  if (!t) return <p role="status">{error || 'Calculating contributions…'}</p>
+  return (
+    <section className="card pad shap-report">
+      <div className="line wrap">
+        <h2 className="code">{t.id}</h2>
+        <Risk route={t.route} />
+        <strong>{pct(t.probability, 2)} risk</strong>
+        <button className="push" onClick={() => open(t.id)}>
+          Investigate <ChevronRight />
+        </button>
+      </div>
+      <p>
+        {money(t.amount)} · {t.category} · {t.ts.slice(0, 10)} {t.ts.slice(11, 19)} IST · Model {t.model}
+      </p>
+      <Drivers key={t.id} t={t} />
+    </section>
+  )
+}
+
 type Props = { id: string; source: Source; close: () => void; changed: () => void; initialTab: number }
 export function Investigation({ id, source, close, changed, initialTab }: Props) {
   const [trail, setTrail] = useState([id]),
