@@ -23,6 +23,8 @@ activate() {
     fi
     "${compose[@]}" config --quiet || return 1
     "${compose[@]}" run --rm -T --no-deps gateway caddy validate --config /etc/caddy/Caddyfile || return 1
+    "${compose[@]}" up -d --wait database || return 1
+    "${compose[@]}" exec -T database psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -c "ALTER TABLE sentinelx.payments ADD COLUMN IF NOT EXISTS signals text" || return 1
     "${compose[@]}" up -d --wait --wait-timeout 360 || return 1
     # Certificate issuance and the first Prometheus scrape can lag container startup.
     for try in {1..24}; do

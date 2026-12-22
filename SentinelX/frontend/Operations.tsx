@@ -65,6 +65,7 @@ type Model = {
   split: Record<string, number>
   high: number
   floor: number
+  hybrid?: { test: Metrics; training_rows: number }
   validation?: { average_precision: number }
   test: { average_precision: number; roc_auc: number; brier: number; high: Metrics; combined: Metrics }
 }
@@ -130,10 +131,10 @@ export function ModelInsights({ h }: { h: Health }) {
               </tr>
             </thead>
             <tbody>
-              {[test.high, test.combined].map((r, i) => (
+              {[test.high, test.combined, ...(m.hybrid ? [m.hybrid.test] : [])].map((r, i) => (
                 <tr key={i}>
                   <td>
-                    {i ? 'Both queues' : 'High risk'} ≥ {pct(i ? m.floor : m.high)}
+                    {i === 2 ? 'All detectors combined' : (i ? 'XGBoost review ≥ ' : 'High risk ≥ ') + pct(i ? m.floor : m.high)}
                   </td>
                   <td>{pct((r.tp + r.tn) / (r.tp + r.fp + r.tn + r.fn), 2)}</td>
                   <td>{pct(r.precision)}</td>
@@ -174,12 +175,12 @@ export function ModelInsights({ h }: { h: Health }) {
           <h2>Active routing rules</h2>
           <div className="rule">
             <b className="good">Routine</b>
-            <span>Below {pct(h.floor)}</span>
+            <span>Below {pct(h.floor)} with clear anomaly and network checks</span>
           </div>
           <div className="rule">
             <b className="warn">Human review</b>
             <span>
-              {pct(h.floor)} to below {pct(h.high)}
+              {pct(h.floor)} to below {pct(h.high)}, or a lower score flagged by Isolation Forest or NetworkX
             </span>
           </div>
           <div className="rule">

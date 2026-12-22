@@ -284,6 +284,10 @@ def transaction_result(q, text, store, payment, links):
             [(f["feature"], f["impact"]) for f in factors],
             automatic=bool(re.search(r"shap|drivers?|factors?|contributions?", text)),
         )
+    signals = payment.get("signals")
+    if signals and signals["triggers"]:
+        reply.evidence["review_triggers"] = signals["triggers"]
+        reply.answer += " Review triggers included " + ", ".join(signals["triggers"]) + "."
     return reply
 
 
@@ -578,6 +582,7 @@ def enrich(q, reply):
         "previous_customer_payments",
         "sample_size",
         "drivers",
+        "review_triggers",
         "links",
         "ks",
         "p",

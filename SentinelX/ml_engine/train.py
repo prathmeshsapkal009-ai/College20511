@@ -86,7 +86,7 @@ def training_backend(model, requested):
     return {"device": device, "updater": updater, "tree_method": trainer["tree_method"]}
 
 
-def save_model(model, report, out):
+def save_model(model, report, out, *, with_isolation=False):
     """Stage both files before replacing them. Keep the previous booster for older Kafka cases."""
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out) as staging:
@@ -96,6 +96,10 @@ def save_model(model, report, out):
         report["version"] = hashlib.sha256(booster.read_bytes()).hexdigest()[:10]
         metadata = tmp / "model.json"
         metadata.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if with_isolation:
+            from ml_engine.hybrid_train import train_hybrid
+
+            train_hybrid(tmp)
         if (out / booster.name).exists() and (out / metadata.name).exists():
             version = hashlib.sha256((out / booster.name).read_bytes()).hexdigest()[:10]
             if version != report["version"]:
@@ -110,6 +114,8 @@ def save_model(model, report, out):
                     shutil.copy2(out / name, archive / name)
         booster.replace(out / booster.name)
         metadata.replace(out / metadata.name)
+        if with_isolation:
+            (tmp / "isolation.npz").replace(out / "isolation.npz")
 
 
 def classifier(depth, weight, rounds, device):
@@ -215,7 +221,7 @@ def train(device="cuda", out=ROOT / "models"):
             ]
         ),
     }
-    save_model(chosen, report, out)
+    save_model(chosen, report, out, with_isolation=True)
     print(json.dumps({k: v for k, v in report.items() if k != "columns"}, indent=2))
 
 

@@ -29,6 +29,8 @@ if (Test-Path -LiteralPath "$PrivateDir\compose.local.yaml") {
     $compose += @('-f',"$PrivateDir\compose.local.yaml")
 }
 $compose += @('-f',"$PSScriptRoot\localhost.yaml")
+Invoke-SentinelTool docker ($compose + @('up','-d','--wait','database'))
+Invoke-SentinelTool docker ($compose + @('exec','-T','database','psql','-U','supabase_admin','-d','postgres','-v','ON_ERROR_STOP=1','-c','ALTER TABLE sentinelx.payments ADD COLUMN IF NOT EXISTS signals text'))
 Invoke-SentinelTool docker ($compose + @('up','-d','--wait','--wait-timeout','240'))
 Invoke-SentinelTool $python @("$PSScriptRoot\verify.py", '--private-dir', $PrivateDir)
 Write-Output "Open https://localhost:18443/ as analyst. The password is in $PrivateDir\dashboard.password."

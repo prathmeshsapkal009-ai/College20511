@@ -11,7 +11,8 @@ from scipy.stats import ks_2samp
 from backend import learning
 from backend import pipeline as ml
 from ml_engine.database import NOTE_FIELDS, PAYMENT_FIELDS, Postgres, database_url
-from ml_engine.features import ROOT, History, Payment, dataset, encode
+from ml_engine.features import ROOT, Payment, dataset, encode
+from ml_engine.hybrid import ScoringHistory, inputs
 
 SOURCES = ("history", "live", "replay")
 TOPIC = os.getenv("KAFKA_TOPIC_PREFIX", "sentinelx.")
@@ -30,11 +31,10 @@ CREATE TABLE IF NOT EXISTS outbox(
 CREATE TABLE IF NOT EXISTS metadata(version TEXT);
 """
 FIELDS = "id,ts,customer,account,recipient,device,amount,channel,category,probability,route,status,model"
-INSERT = f"INSERT INTO payments ({PAYMENT_FIELDS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+INSERT = f"INSERT INTO payments ({PAYMENT_FIELDS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 
 
-def record(source, p, x, prob, label=None):
-    risk = ml.route(prob)
+def record(source, p, x, prob, risk, signals, label=None):
     return (
         source,
         p.transaction_id,
@@ -53,6 +53,7 @@ def record(source, p, x, prob, label=None):
         x.tobytes(),
         label,
         ml.MODEL["version"],
+        json.dumps(signals, separators=(",", ":")),
     )
 
 
@@ -73,8 +74,10 @@ class Store:
             self.db.row_factory = sqlite3.Row
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.executescript(SCHEMA + learning.SCHEMA)
+            if "signals" not in {r["name"] for r in self.db.execute("PRAGMA table_info(payments)")}:
+                self.db.execute("ALTER TABLE payments ADD COLUMN signals TEXT")
         self.training_patterns = set()
-        self.histories = {"live": History(), "replay": History()}
+        self.histories = {"live": ScoringHistory(), "replay": ScoringHistory()}
         self.replay = []
         self.reference = []
         self.drift = {}
@@ -99,15 +102,18 @@ class Store:
         with (ROOT / "Fraud_detection.csv").open("rb") as dataset_file:
             csv_version = hashlib.file_digest(dataset_file, "sha256").hexdigest()
         version = json.dumps(
-            [ml.MODEL["version"], ml.MODEL["scale"], ml.MODEL["offset"], csv_version, ml.FLOOR, ml.HIGH]
+            [ml.MODEL["version"], ml.MODEL["scale"], ml.MODEL["offset"], csv_version,
+             ml.FLOOR, ml.HIGH, ml.DETECTOR.report["version"]]
         )
         rebuild = not self.db.execute("SELECT 1 FROM metadata WHERE version=?", (version,)).fetchone()
-        h = History()
+        h = ScoringHistory()
         batch = []
 
         def save():
-            prob = ml.predict([x for _, x, _ in batch])
-            rows = (record("history", p, x, v, y) for (p, x, y), v in zip(batch, prob))
+            probabilities = ml.predict([row[1] for row in batch])
+            anomalies = ml.DETECTOR.score([row[3] for row in batch])
+            rows = (record("history", p, x, prob, *ml.DETECTOR.decide(prob, score, network, ml.FLOOR, ml.HIGH), y)
+                    for (p, x, y, _, network), prob, score in zip(batch, probabilities, anomalies))
             if self.postgres:
                 self.db.copy_rows("payments", rows)
             else:
@@ -128,9 +134,9 @@ class Store:
                 else:
                     self.replay.append(p)
                 if rebuild:
-                    x = encode(h.features(p), ml.MODEL["columns"])
+                    features = h.features(p)
+                    batch.append((p, encode(features, ml.MODEL["columns"]), label, inputs(features), h.network(p)))
                     h.observe(p)
-                    batch.append((p, x, label))
                     if len(batch) >= 4000:
                         save()
             if rebuild:
@@ -165,16 +171,17 @@ class Store:
             route=state["route"],
             model=ml.MODEL["version"],
             factors=state["why"],
+            signals=state["signals"],
         )
         topics = ["scored"]
         if state["route"] != "Routine":
             topics.append("review")
         with self.db:
-            self.db.execute(INSERT, record(source, p, state["x"], prob))
+            self.db.execute(INSERT, record(source, p, state["x"], prob, state["route"], state["signals"]))
             if source == "live":
                 reasons = []
                 if state["route"] != "Routine":
-                    reasons.append(state["route"])
+                    reasons.extend(state["signals"]["triggers"])
                 if learning.signature(p) not in self.training_patterns:
                     reasons.append("Unseen combination")
                 if reasons:

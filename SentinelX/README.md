@@ -62,6 +62,12 @@ Open [Entity graph](http://127.0.0.1:8000/#graph) or choose **Connections** insi
 
 The NetworkX graph uses customer, account, device and recipient identifiers. It stays within the selected source and includes only earlier payments. A payment shared through several entities contributes once to the overall count. The view shows up to 12 earlier payments and six additional identifiers. The root's counts cover all matching earlier payments. Secondary identifiers report counts for the visible sample. Red circles indicate model alerts, green circles indicate routine payments and squares represent shared identifiers. A shared identifier alone cannot establish a fraud ring.
 
+## Combined fraud detection
+
+XGBoost estimates the fraud probability. Isolation Forest scores 20 behavioral inputs against 17,021 labeled legitimate January payments. Its cutoff comes from the highest-scoring 1% of otherwise routine February validation payments. NetworkX checks the preceding seven days in the same stream. A handset shared with another customer or an individual recipient paid by at least three other customers triggers review. The investigation shows detector names, anomaly score and network counts.
+
+On 17,209 March payments the extra checks sent 217 additional payments to review. Four had fraud labels and 213 had legitimate labels. Recall rose from 53.14% to 54.29% and precision fell from 10.44% to 9.51%. Model insights shows both policies. Tree SHAP explains the XGBoost probability. Confirmed live labels feed authorized offline XGBoost candidate training. Refit the behavioral detector with `python -m ml_engine.hybrid_train`.
+
 ## Training cases and authorized retraining
 
 Open [Training cases](http://127.0.0.1:8000/#training). The server automatically saves a **pending** example when a new Kafka live payment is flagged or has a channel, payment type, device type and spending category combination absent from January training. This rule can surface unusual low-score payments. It does not assign a fraud label. An authorized reviewer can also enter a live payment ID to nominate a missed case. The library excludes preview events, CSV history, replay events and transaction IDs already in the historical dataset. Repeated delivery cannot create a second example.
@@ -122,7 +128,7 @@ The CSV contains 1,000 fraud labels and 49,000 legitimate payments. The source s
 
 | Probability | Default routing | Action |
 | --- | --- | --- |
-| Below 3% | Routine | Store the prediction |
+| Below 3% | Routine or Review | Open a review when Isolation Forest or NetworkX flags the payment |
 | 3% to below 13.9% | Review | Open a case and publish a review event for lower suspicion |
 | 13.9% or above | High risk | Open a high-risk case and publish a review event |
 
@@ -163,9 +169,9 @@ Open [Pipeline DAG](http://127.0.0.1:8000/#pipeline) and select a stage to inspe
 The scoring worker in `backend/pipeline.py` validates the directed acyclic graph before consuming Kafka events. Missing dependencies, duplicate edges and cycles prevent startup. The ordered consumer processes each group of ready stages serially. Route and Tree SHAP depend on the same score. Persist requires both to finish. Duplicate payments stop at Validate. If a stage fails, remaining stages are marked skipped and processing stops for that attempt.
 
 ```text
-                                +-> Route -----+
-Kafka -> Validate -> History -> XGBoost          +-> Persist -> Kafka outputs
-                                +-> Tree SHAP -+
+Kafka -> Validate -> History -> XGBoost / Isolation Forest / NetworkX
+Route waits for all three detectors. Tree SHAP uses the XGBoost score.
+Persist waits for Route and Tree SHAP, then queues Kafka outputs.
 ```
 
 Send one JSON payment at a time to `POST /api/stream` or to the single-partition topic `sentinelx.transactions` on `127.0.0.1:9092`. The same raw fields are used for both. The API returns HTTP 202 on broker acknowledgment. Poll `GET /api/transactions/{id}?source=live` for the result. A sample row can be submitted to a fresh local live stream with the following command.

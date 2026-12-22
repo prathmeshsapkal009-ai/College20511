@@ -6,6 +6,7 @@
 !backend/*.py
 !ml_engine/*.py
 !models/model.json
+!models/isolation.npz
 !models/xgboost.ubj
 !models/archive/*/model.json
 !models/archive/*/xgboost.ubj

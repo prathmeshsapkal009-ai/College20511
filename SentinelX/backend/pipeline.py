@@ -16,6 +16,7 @@ from prometheus_client import Counter, Gauge, Histogram
 from scipy.special import expit
 
 from ml_engine.features import ROOT, Payment, encode
+from ml_engine.hybrid import Detector, inputs
 
 load_dotenv(ROOT / ".env")
 
@@ -43,6 +44,7 @@ def archived_booster(version):
 
 
 MODEL, BOOSTER = load_booster(ROOT / "models")
+DETECTOR = Detector(MODEL)
 FLOOR = float(os.getenv("REVIEW_FLOOR", MODEL["floor"]))
 HIGH = float(os.getenv("HIGH_THRESHOLD", MODEL["high"]))
 if not 0 <= FLOOR < HIGH <= 1:
@@ -52,7 +54,9 @@ DAG = {
     "Validate": (),
     "History": ("Validate",),
     "XGBoost": ("History",),
-    "Route": ("XGBoost",),
+    "Isolation Forest": ("History",),
+    "NetworkX": ("History",),
+    "Route": ("XGBoost", "Isolation Forest", "NetworkX"),
     "Tree SHAP": ("XGBoost",),
     "Persist": ("Route", "Tree SHAP"),
 }
@@ -69,7 +73,8 @@ def compile_dag(graph):
     sorter.prepare()  # Raises CycleError before a consumer can start.
     levels = []
     while sorter.is_active():
-        ready = sorter.get_ready()
+        available = set(sorter.get_ready())
+        ready = tuple(name for name in graph if name in available)
         levels.append(ready)
         sorter.done(*ready)
     return tuple(levels)
@@ -223,7 +228,9 @@ class Pipeline:
                 state["prob"] = float(predict([state["x"]])[0])
 
             def classify():
-                state["route"] = route(state["prob"])
+                state["route"], state["signals"] = DETECTOR.decide(
+                    state["prob"], state["anomaly"], state["network"], FLOOR, HIGH
+                )
 
             def evidence():
                 explanation = explain(state["x"])
@@ -240,6 +247,8 @@ class Pipeline:
                 "Validate": validate,
                 "History": features,
                 "XGBoost": score,
+                "Isolation Forest": lambda: state.update(anomaly=DETECTOR.score([inputs(state["features"])])[0]),
+                "NetworkX": lambda: state.update(network=history.network(state["payment"])),
                 "Route": classify,
                 "Tree SHAP": evidence,
                 "Persist": persist,

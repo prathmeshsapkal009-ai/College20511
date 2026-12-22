@@ -73,6 +73,8 @@ export type Summary = {
   }
 }
 export type Evidence = Payment & {
+  signals?: { triggers: string[]; anomaly_score: number; anomaly_threshold: number;
+    network: { phone_users: number; other_senders: number; common_customers: number } } | null
   payment: { device_type: string; home_city: string; transaction_city: string; payment_type: string }
   explanation: {
     base: number

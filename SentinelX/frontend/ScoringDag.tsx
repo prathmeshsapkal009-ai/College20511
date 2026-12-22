@@ -113,6 +113,8 @@ export function ScoringDag({ health }: { health: Health }) {
       BrainCircuit,
       'Estimates the chance of fraud from the payment and its history. The score feeds routing and the Tree SHAP explanation.',
     ],
+    'Isolation Forest': [ScanSearch, 'Measures unusual behavior against legitimate January payments. A score above the validation cutoff triggers review.'],
+    NetworkX: [Network, 'Checks seven days of prior links. A shared mobile handset or three other senders to an individual recipient triggers review.'],
     Route: [
       GitFork,
       'Sends scores from ' +
@@ -121,7 +123,7 @@ export function ScoringDag({ health }: { health: Health }) {
         pct(health.high) +
         ' for review. Scores of ' +
         pct(health.high) +
-        ' or more are high risk. Both create cases.',
+        ' or more are high risk. An anomaly or network trigger also opens a review.',
     ],
     'Tree SHAP': [
       ScanSearch,

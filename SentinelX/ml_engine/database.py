@@ -8,7 +8,7 @@ from pathlib import Path
 
 PAYMENT_FIELDS = (
     "source,id,ts,customer,account,recipient,device,amount,channel,category,"
-    "probability,route,status,payload,vector,label,model"
+    "probability,route,status,payload,vector,label,model,signals"
 )
 NOTE_FIELDS = "source,id,at,outcome,remarks,owner"
 TABLES = {
@@ -130,7 +130,10 @@ class Postgres:
                 if self.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                     raise RuntimeError("Refusing to merge into a partially populated database.")
                 count = old.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                self.copy_rows(table, old.execute(f"SELECT {columns} FROM {table} ORDER BY rowid"))
+                projection = columns
+                if table == "payments" and "signals" not in {r[1] for r in old.execute("PRAGMA table_info(payments)")}:
+                    projection = columns.removesuffix(",signals") + ",NULL"
+                self.copy_rows(table, old.execute(f"SELECT {projection} FROM {table} ORDER BY rowid"))
                 actual = self.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
                 if count != actual:
                     raise RuntimeError(f"Count mismatch during {table} migration.")

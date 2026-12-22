@@ -53,6 +53,12 @@ def verify():
         assert client.post("/api/replay", json={"playing": True}).status_code == 503
         assert get("alerts")[0]["route"] != "Routine"
 
+        # Independently recover all combined holdout counts from the persisted scoring decisions.
+        march = store.query("""SELECT label,route,count(*) AS n FROM payments
+            WHERE source='history' AND ts>='2025-03-01' GROUP BY label,route""")
+        results = ml.DETECTOR.report["test"]
+        for label, metric in ((1, "tp"), (0, "fp")):
+            assert sum(r["n"] for r in march if r["label"] == label and r["route"] != "Routine") == results[metric]
         seen = set()
         for payment in store.replay[:150]:
             raw = payment.model_dump(mode="json")
@@ -62,10 +68,12 @@ def verify():
             assert not pipe.run("replay", raw)
             score = get(f"transactions/{key}?source=replay")
             assert expected["probability"] == score["probability"]
+            assert expected["signals"] == score["signals"] and expected["route"] == score["route"]
             assert abs(score["explanation"]["probability"] - score["probability"]) < 1e-5
             assert "is_fraud" not in score["payment"]
             seen.add(score["route"])
             messages = store.query("SELECT topic,body FROM outbox WHERE event_key=?", ("replay:" + key,))
+            assert json.loads(messages[0]["body"])["signals"] == score["signals"]
             assert len(messages) == (1 if score["route"] == "Routine" else 2)
             if score["route"] == "Review":
                 assert messages[1]["topic"].endswith(".review")
@@ -88,7 +96,23 @@ def verify():
         assert get(f"transactions/{target}")["status"] == "Pending"
         assert get("transactions?source=replay&status=Open")["total"] == old - 1
 
+        from ml_engine.hybrid import ScoringHistory
+
         first = store.replay[0]
+        history = ScoringHistory()
+        mobile = first.model_copy(update={"device_type": "Android", "recipient_type": "Individual"})
+        for i in range(3):
+            past = mobile.model_copy(update={"customer_id": f"other{i}"})
+            history.observe(past)
+        net = history.network(mobile)
+        assert net == {"phone_users": 3, "other_senders": 3, "common_customers": 3, "flagged": True}
+        route, signals = ml.DETECTOR.decide(0.001, 0, net, ml.FLOOR, ml.HIGH)
+        assert route == "Review" and signals["triggers"] == ["NetworkX"]
+        later = mobile.model_copy(update={"timestamp_ist": mobile.timestamp_ist + timedelta(days=8)})
+        expired = history.network(later)
+        assert not expired["flagged"]
+        route, signals = ml.DETECTOR.decide(0.001, 1, expired, ml.FLOOR, ml.HIGH)
+        assert route == "Review" and signals["triggers"] == ["Isolation Forest"]
         second = first.model_copy(
             update={
                 "transaction_id": "FOLLOWUP",

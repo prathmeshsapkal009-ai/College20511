@@ -13,6 +13,14 @@ function Drivers({ t }: { t: Evidence }) {
   const scale = Math.max(...items.map((f) => Math.abs(f.impact)), 0.001)
   return (
     <>
+      {t.signals && (
+        <section aria-label="Detection evidence">
+          <h2>{t.signals.triggers.length ? 'Review triggered by ' + t.signals.triggers.join(' + ') : 'Routine payment'}</h2>
+          <p>Isolation Forest score {t.signals.anomaly_score.toFixed(3)} · Review threshold {t.signals.anomaly_threshold.toFixed(3)}.
+            {' '}Seven-day network checks found {t.signals.network.phone_users} other customers linked through a
+            mobile handset and {t.signals.network.other_senders} through an individual recipient.</p>
+        </section>
+      )}
       <div className="facts">
         {[
           ['Customer', t.customer],

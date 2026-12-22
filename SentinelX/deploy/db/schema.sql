@@ -33,6 +33,7 @@ create table if not exists payments (
     model text not null,
     primary key(source,id)
 );
+alter table payments add column if not exists signals text;
 create index if not exists source_time on payments(source, ts, rowid);
 create index if not exists cases on payments(source, status, route);
 create index if not exists by_customer on payments(source, customer, ts);

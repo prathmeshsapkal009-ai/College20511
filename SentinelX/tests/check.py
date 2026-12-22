@@ -103,8 +103,8 @@ def verify(url):
                 expect(page.get_by_text("Detection trade-off")).to_be_visible()
                 expect(page.get_by_role("columnheader", name="Accuracy")).to_be_visible()
             if n == 4:
-                expect(page.locator(".step")).to_have_count(6)
-                expect(page.locator(".dag [data-edge]")).to_have_count(6)
+                expect(page.locator(".step")).to_have_count(8)
+                expect(page.locator(".dag [data-edge]")).to_have_count(10)
                 for edge in [
                     "XGBoost->Route",
                     "XGBoost->Tree SHAP",
@@ -119,7 +119,7 @@ def verify(url):
                 page.locator(".dag-links").get_by_role("button", name="Tree SHAP").click()
                 expect(page.locator(".dag-details strong")).to_have_text("Tree SHAP")
                 page.set_viewport_size({"width": 390, "height": 850})
-                expect(page.locator(".dag [data-edge]")).to_have_count(6)
+                expect(page.locator(".dag [data-edge]")).to_have_count(10)
                 page.wait_for_timeout(160)
                 page.screenshot(path=out / "pipeline-mobile.png", full_page=True)
                 assert page.evaluate("document.body.scrollWidth") <= 390

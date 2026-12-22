@@ -19,7 +19,8 @@ from backend.entities import connected
 from backend.assistant import Question, Reply, configured, respond
 from backend.store import FIELDS, TOPIC, Store
 from backend.stream import Stream, monitor
-from ml_engine.features import ROOT, History, Key, Payment, encode
+from ml_engine.features import ROOT, Key, Payment, encode
+from ml_engine.hybrid import ScoringHistory, inputs
 
 Source = Literal["history", "live", "replay"]
 Route = Literal["All", "Review", "High risk", "Routine"]
@@ -77,7 +78,7 @@ def health():
 
 @app.get("/api/models/metrics")
 def model():
-    return {**ml.MODEL, "active_floor": ml.FLOOR, "active_high": ml.HIGH}
+    return {**ml.MODEL, "hybrid": ml.DETECTOR.report, "active_floor": ml.FLOOR, "active_high": ml.HIGH}
 
 
 @app.get("/api/models/versions")
@@ -217,6 +218,7 @@ def detail(key: str, source: Source = "history"):
     row.pop("label")
     row.pop("rowid", None)
     row["payment"] = json.loads(row.pop("payload"))
+    row["signals"] = json.loads(row["signals"]) if row.get("signals") else None
     row["explanation"] = explain_vector(row)
     row["notes"] = store.query(
         "SELECT source,id,at,outcome,remarks,owner FROM notes WHERE source=? AND id=? ORDER BY rowid DESC", (source, key)
@@ -329,11 +331,15 @@ def publish(p: Payment):
 def preview(p: Payment):
     with store.lock:
         try:
-            x = encode(store.histories["live"].features(p), ml.MODEL["columns"])
+            history = store.histories["live"]
+            features = history.features(p)
+            x = encode(features, ml.MODEL["columns"])
+            network = history.network(p)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     prob = float(ml.predict([x])[0])
-    return dict(id=p.transaction_id, probability=prob, route=ml.route(prob), explanation=ml.explain(x))
+    route, signals = ml.DETECTOR.decide(prob, ml.DETECTOR.score([inputs(features)])[0], network, ml.FLOOR, ml.HIGH)
+    return dict(id=p.transaction_id, probability=prob, route=route, signals=signals, explanation=ml.explain(x))
 
 
 @app.post("/api/predict/batch")
@@ -342,16 +348,21 @@ def batch(rows: list[Payment]):
         raise HTTPException(422, "Choose 1–50,000 payments")
     if len({p.transaction_id for p in rows}) != len(rows):
         raise HTTPException(422, "Duplicate transaction IDs")
-    h = History()
+    h = ScoringHistory()
     rows.sort(key=lambda p: p.timestamp_ist)
-    matrix = []
+    matrix, behavioral, networks = [], [], []
     for p in rows:
-        matrix.append(encode(h.features(p), ml.MODEL["columns"]))
+        features = h.features(p)
+        matrix.append(encode(features, ml.MODEL["columns"]))
+        behavioral.append(inputs(features))
+        networks.append(h.network(p))
         h.observe(p)
     probs = ml.predict(matrix)
-    return [
-        dict(id=p.transaction_id, probability=float(v), route=ml.route(v)) for p, v in zip(rows, probs)
-    ]
+    results = []
+    for p, prob, score, network in zip(rows, probs, ml.DETECTOR.score(behavioral), networks):
+        route, signals = ml.DETECTOR.decide(prob, score, network, ml.FLOOR, ml.HIGH)
+        results.append(dict(id=p.transaction_id, probability=float(prob), route=route, signals=signals))
+    return results
 
 
 @app.post("/api/simulator/run")

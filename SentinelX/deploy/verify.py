@@ -122,6 +122,9 @@ def verify(private, exercise=False, persisted=False):
                     request(path, token=key, body=verdict)
                     request(path, 409, token=key, body=verdict)
                 detail = request(f"/api/transactions/{txid}?source=live")
+                signals = detail.get("signals") or {}
+                if not signals.get("version") or "anomaly_score" not in signals or "flagged" not in signals.get("network", {}):
+                    raise RuntimeError("Missing persisted detector evidence")
                 if not detail["notes"] or detail["notes"][0]["remarks"] != "Synthetic test":
                     raise RuntimeError("Missing PostgreSQL feedback")
                 print("Verified live case, connected graph, private label and feedback.")
